@@ -132,3 +132,55 @@ export function layoutRows(parsed, maxChars) {
   }
   return rows;
 }
+
+const METER_RE = /(?<![/\d])(2|3|4|5|6|7|9|12)\/(2|4|8|16)(?![/\d])/;
+
+export function extractMeter(blocks) {
+  if (!Array.isArray(blocks)) return null;
+  for (const b of blocks) {
+    if (b.type !== 'text' || !Array.isArray(b.lines)) continue;
+    for (const line of b.lines) {
+      const m = METER_RE.exec(line);
+      if (m) {
+        const beats = Number(m[1]);
+        const unit = Number(m[2]);
+        return { beats, unit, label: `${beats}/${unit}` };
+      }
+    }
+  }
+  return null;
+}
+
+export function validateTab(parsed, options = {}) {
+  const blocks = parsed?.blocks;
+  if (!Array.isArray(blocks)) {
+    return { meter: null, expectedWidth: 0, totalMeasures: 0, issues: [], status: 'ok' };
+  }
+  const meter = options.meter || extractMeter(blocks);
+  const widths = [];
+  for (const b of blocks) {
+    if (b.type !== 'tab') continue;
+    for (const m of b.measures) {
+      widths.push(Math.max(0, ...m.map(s => s.length)));
+    }
+  }
+  const nonEmpty = widths.filter(w => w > 0).sort((a, b) => a - b);
+  const mid = Math.floor(nonEmpty.length / 2);
+  const expectedWidth = nonEmpty.length
+    ? (nonEmpty.length % 2 ? nonEmpty[mid] : Math.round((nonEmpty[mid - 1] + nonEmpty[mid]) / 2))
+    : 0;
+  const issues = [];
+  if (expectedWidth > 0) {
+    widths.forEach((width, index) => {
+      if (width < expectedWidth * 0.65) {
+        issues.push({ index, width, expectedWidth, kind: 'short', message: `Bar ${index + 1} is short (${width} vs ~${expectedWidth} chars)` });
+      } else if (width > expectedWidth * 1.45) {
+        issues.push({ index, width, expectedWidth, kind: 'long', message: `Bar ${index + 1} is long (${width} vs ~${expectedWidth} chars, possible missing barline)` });
+      }
+    });
+  }
+  if (meter && expectedWidth > 0 && expectedWidth < meter.beats) {
+    issues.push({ index: 0, width: expectedWidth, expectedWidth, kind: 'meter-mismatch', message: `Bar width (${expectedWidth}) is narrower than ${meter.label}` });
+  }
+  return { meter, expectedWidth, totalMeasures: widths.length, issues, status: issues.length ? 'warn' : 'ok' };
+}

@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { parseTab, layoutRows } from './parser.js';
+import { parseTab, layoutRows, extractMeter, validateTab } from './parser.js';
 
 const standard = `Intro
 e|--0--3--|--5--0--|--3--|
@@ -93,4 +93,47 @@ assert.deepEqual(idx2, [0, 1, 2, 3]);
 const pm = parseTab(mixed);
 assert.deepEqual(pm.blocks.map(b => b.type), ['text', 'tab', 'text']);
 assert.equal(pm.blocks[1].measures.length, 3);
+
+// Meter extraction
+assert.deepEqual(extractMeter([{ type: 'text', lines: ['Intro', 'Time: 3/4'] }]), { beats: 3, unit: 4, label: '3/4' });
+assert.deepEqual(extractMeter([{ type: 'text', lines: ['12/8 Shuffle'] }]), { beats: 12, unit: 8, label: '12/8' });
+assert.equal(extractMeter([{ type: 'text', lines: ['2026/12/10', 'No meter here'] }]), null);
+assert.equal(extractMeter([]), null);
+
+// Tab validation: consistent bars
+const consistent = `Time: 4/4
+e|--0--1--2--3--|--0--1--2--3--|--0--1--2--3--|--0--1--2--3--|
+B|--0--1--2--3--|--0--1--2--3--|--0--1--2--3--|--0--1--2--3--|
+G|--0--1--2--3--|--0--1--2--3--|--0--1--2--3--|--0--1--2--3--|
+D|--0--1--2--3--|--0--1--2--3--|--0--1--2--3--|--0--1--2--3--|`;
+const vOk = validateTab(parseTab(consistent));
+assert.equal(vOk.status, 'ok');
+assert.equal(vOk.totalMeasures, 4);
+assert.equal(vOk.expectedWidth, 14);
+assert.deepEqual(vOk.meter, { beats: 4, unit: 4, label: '4/4' });
+assert.deepEqual(vOk.issues, []);
+
+// Tab validation: short and long bars
+const uneven = `6/8
+e|--0--1--2--3--|--0--1--2--3--|--0--|--0--1--2--3--0--1--2--3--4--|
+B|--0--1--2--3--|--0--1--2--3--|--0--|--0--1--2--3--0--1--2--3--4--|
+G|--0--1--2--3--|--0--1--2--3--|--0--|--0--1--2--3--0--1--2--3--4--|
+D|--0--1--2--3--|--0--1--2--3--|--0--|--0--1--2--3--0--1--2--3--4--|`;
+const vWarn = validateTab(parseTab(uneven));
+assert.equal(vWarn.status, 'warn');
+assert.deepEqual(vWarn.meter, { beats: 6, unit: 8, label: '6/8' });
+assert.equal(vWarn.issues.length, 2);
+assert.equal(vWarn.issues[0].kind, 'short');
+assert.equal(vWarn.issues[0].index, 2);
+assert.equal(vWarn.issues[1].kind, 'long');
+assert.equal(vWarn.issues[1].index, 3);
+
+// Tab validation: meter mismatch
+const narrow = `5/4
+e|-0-|-1-|-2-|
+B|-0-|-1-|-2-|`;
+const vMismatch = validateTab(parseTab(narrow));
+assert.equal(vMismatch.status, 'warn');
+assert.ok(vMismatch.issues.some(i => i.kind === 'meter-mismatch'));
+
 console.log('parser ok');

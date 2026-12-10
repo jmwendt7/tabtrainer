@@ -50,20 +50,38 @@ dialog .row button:last-child { margin-left: auto; }
   .chk { font-size: 12px; }
 }
 .tabrow .nm, .tabrow .m { display: inline-block; vertical-align: top; white-space: pre; }
-.tabrow .m { cursor: pointer; border-radius: 3px; }
-.tabrow .m.sel { background: rgba(80, 160, 255, .28); box-shadow: inset 0 0 0 1px #58a; }
-.tabrow .m.pending { background: rgba(255, 200, 50, .3); }
-.r0 { flex-wrap: wrap; }
-#sec-info { flex: 1; font-size: 14px; min-width: 90px; }
-#sec-bar button, #sec-bar select { min-height: 40px; font-size: 15px; }
+.tabrow .m { position: relative; cursor: pointer; border-radius: 3px; transition: opacity .15s; }
+#tab.has-sel .m:not(.sel) { opacity: .45; }
+.tabrow .m.sel { background: rgba(80, 175, 255, .38); box-shadow: inset 0 0 0 1.5px #6cf; color: #fff; }
+.tabrow .m.pending { background: rgba(255, 200, 50, .35); }
+.tabrow .m.bar-warn { box-shadow: inset 0 -2px 0 0 #fa4; background: rgba(255, 170, 50, .14); }
+.tabrow .m.sel.bar-warn { box-shadow: inset 0 0 0 1.5px #6cf, inset 0 -2px 0 0 #fa4; }
+.tabrow .m.ph { background: rgba(80, 220, 120, .22); box-shadow: inset 0 0 0 1.5px #4d6; }
+.tabrow .m .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #4d6; pointer-events: none; z-index: 2; }
+.r0 { flex-wrap: nowrap; gap: 6px; }
+#sec-info { flex: 1; min-width: 0; font-size: 13px; }
+#sec-bar button, #sec-bar select { min-height: 40px; font-size: 15px; padding: 0 8px; min-width: 40px; }
 #sec-bar [hidden] { display: none; }
 #loop.on { background: #28a; border-color: #28a; }
-.r0 { flex-wrap: nowrap; gap: 6px; }
-#sec-info { min-width: 0; font-size: 13px; }
-#sec-bar button, #sec-bar select { padding: 0 8px; min-width: 40px; }
 #sec-pick { max-width: 110px; }
 #tempo { flex: 1; min-width: 0; height: 32px; }
-.tabrow .m.ph { background: rgba(80, 220, 120, .35); box-shadow: inset 0 0 0 2px #4d6; }
+#speed, #source { font-size: 15px; padding: 0 8px; }
+#yt-btn { font-size: 15px; padding: 0 10px; }
+#val-badge { margin-left: auto; font-size: 13px; min-height: 36px; padding: 0 10px; white-space: nowrap; }
+#val-badge.warn { border-color: #c83; color: #fc6; }
+#val-badge[hidden], #yt-wrap[hidden] { display: none; }
+#yt-wrap { position: fixed; right: 8px; bottom: calc(var(--barh, 190px) + 8px); z-index: 4; width: min(240px, 60vw);
+  background: #1c1c1e; border: 1px solid #444; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+.yt-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px; font-size: 12px; color: #ccc; }
+#yt-toggle { min-height: 28px; min-width: 0; font-size: 12px; padding: 0 8px; border-radius: 6px; }
+#yt-player { width: 100%; aspect-ratio: 16 / 9; background: #000; }
+#yt-player iframe { width: 100%; height: 100%; border: 0; display: block; }
+#yt-wrap.collapsed { width: auto; }
+#yt-wrap.collapsed #yt-player { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; overflow: hidden; }
+#yt-dlg h3 { margin: 0 0 10px; font-size: 16px; }
+.yt-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px; color: #ccc; }
+.yt-field input { min-height: 40px; font-size: 15px; padding: 0 10px; border-radius: 8px; border: 1px solid #444; background: #111; color: #eee; }
+#yt-set-offset { width: 100%; font-size: 14px; min-height: 40px; }
 #find input { flex: 1; min-width: 0; min-height: 44px; font-size: 16px; padding: 0 10px; border-radius: 10px;
   border: 1px solid #444; background: #111; color: #eee; }
 #find { margin-top: 0; }

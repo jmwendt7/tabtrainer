@@ -1,6 +1,8 @@
 import { Metronome } from './metronome.js';
-import { parseTab, layoutRows } from './parser.js';
+import { parseTab, layoutRows, validateTab } from './parser.js';
 import * as store from './store.js';
+import { parseYouTubeId, effectiveBpm, barTimeSeconds, timeToBarPosition } from './sync.js';
+import { YouTubePlayer, YT_STATE } from './youtube.js';
 
 const $ = id => document.getElementById(id);
 const met = new Metronome();
@@ -9,45 +11,189 @@ let currentId = null;
 // Per-tab practice state, persisted with the tab: selected bars, named sections, loop flag.
 let st = { sel: null, sections: [], loop: false, activeSection: null };
 let picking = false;
+let baseBpm = 90;
+let speed = 1;
+const defaultYt = () => ({ source: 'met', official: { id: '', offset: 0 }, backing: { id: '', offset: 0 } });
+let ytCfg = defaultYt();
+let validation = null;
+let warnCursor = 0;
 
-// ---- Metronome UI ----
+// ---- Metronome & Sync UI ----
 function renderBeats() {
   $('beats').innerHTML = Array.from({ length: met.beats }, (_, i) => `<i class="${i ? '' : 'first'}"></i>`).join('');
 }
-function setBpm(v) {
-  met.bpm = Math.max(30, Math.min(300, Math.round(v)));
-  $('bpm').textContent = met.bpm;
-  $('tempo').value = met.bpm;
+function setBpm(v, save = false) {
+  baseBpm = Math.max(30, Math.min(300, Math.round(v)));
+  met.bpm = effectiveBpm(baseBpm, speed);
+  $('bpm').textContent = baseBpm;
+  $('tempo').value = Math.min(240, Math.max(30, baseBpm));
+  if (save) persist();
 }
-$('tempo').oninput = e => setBpm(+e.target.value);
-let ph = null; // bar the playhead is on
+function setSpeed(v, save = false) {
+  speed = Number(v) || 1;
+  $('speed').value = String(speed);
+  met.bpm = effectiveBpm(baseBpm, speed);
+  ytPlayer.setPlaybackRate(speed);
+  if (save) persist();
+}
+function setSig(beats, save = false) {
+  met.beats = Number(beats) || 4;
+  if ($('sig').querySelector(`option[value="${met.beats}"]`)) $('sig').value = String(met.beats);
+  renderBeats();
+  if (save) persist();
+}
+$('tempo').oninput = e => setBpm(+e.target.value, true);
+$('speed').onchange = e => setSpeed(e.target.value, true);
+
+let ph = null;
+let phProgress = 0;
+let lastScrolledPh = null;
+let metBarStart = null;
+let syncRaf = null;
+let ytPlaying = false;
+
 function paintPh() {
   document.querySelectorAll('#tab .m.ph').forEach(el => el.classList.remove('ph'));
-  if (ph === null) return;
+  document.querySelectorAll('#tab .m .playhead').forEach(el => el.remove());
+  if (ph === null) { lastScrolledPh = null; return; }
   const els = document.querySelectorAll(`#tab .m[data-i="${ph}"]`);
-  els.forEach(el => el.classList.add('ph'));
-  if (els[0]) els[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const left = `${(Math.min(0.999, Math.max(0, phProgress)) * 100).toFixed(2)}%`;
+  els.forEach(el => {
+    el.classList.add('ph');
+    const bar = document.createElement('span');
+    bar.className = 'playhead';
+    bar.style.left = left;
+    el.appendChild(bar);
+  });
+  if (els[0] && ph !== lastScrolledPh) {
+    lastScrolledPh = ph;
+    els[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
 }
+
+function updatePlayheadPos(progress) {
+  phProgress = progress;
+  const left = `${(Math.min(0.999, Math.max(0, progress)) * 100).toFixed(2)}%`;
+  document.querySelectorAll('#tab .m.ph .playhead').forEach(el => { el.style.left = left; });
+}
+
+function startSyncLoop() {
+  if (syncRaf) return;
+  const tick = () => {
+    syncRaf = null;
+    if (ytCfg.source === 'met') {
+      if (!met.running) return;
+      if (ph !== null && metBarStart !== null && met.ctx) {
+        const barDur = (60 / met.bpm) * met.beats;
+        updatePlayheadPos((met.ctx.currentTime - metBarStart) / barDur);
+      }
+      syncRaf = requestAnimationFrame(tick);
+      return;
+    }
+    if (!ytPlaying) return;
+    const track = ytCfg[ytCfg.source];
+    const pos = timeToBarPosition({
+      timeSec: ytPlayer.getCurrentTime(),
+      bpm: baseBpm,
+      beats: met.beats,
+      offset: track?.offset || 0
+    });
+    if (st.sel) {
+      if (pos.barIndex > st.sel.b) {
+        if (st.loop) {
+          ytPlayer.seekTo(barTimeSeconds({ bpm: baseBpm, beats: met.beats, barIndex: st.sel.a, offset: track?.offset || 0 }));
+        } else {
+          stopPlay();
+          return;
+        }
+      }
+    } else if (validation && validation.totalMeasures > 0 && pos.barIndex >= validation.totalMeasures) {
+      stopPlay();
+      return;
+    }
+    const nextPh = pos.beforeStart ? null : pos.barIndex;
+    const beatIdx = pos.beforeStart ? -1 : Math.floor(pos.progress * met.beats);
+    [...$('beats').children].forEach((el, i) => el.classList.toggle('on', i === beatIdx));
+    if (nextPh !== ph) {
+      ph = nextPh;
+      phProgress = pos.progress;
+      paintPh();
+    } else if (ph !== null) {
+      updatePlayheadPos(pos.progress);
+    }
+    syncRaf = requestAnimationFrame(tick);
+  };
+  syncRaf = requestAnimationFrame(tick);
+}
+
+function stopSyncLoop() {
+  if (syncRaf) { cancelAnimationFrame(syncRaf); syncRaf = null; }
+}
+
+const ytPlayer = new YouTubePlayer({
+  onStateChange: state => {
+    if (state === YT_STATE.PLAYING) {
+      ytPlaying = true;
+      $('play').classList.add('on');
+      $('play').textContent = '■';
+      if (ytCfg.source !== 'met') startSyncLoop();
+    } else if (state === YT_STATE.PAUSED || state === YT_STATE.ENDED) {
+      ytPlaying = false;
+      $('play').classList.remove('on');
+      $('play').textContent = '▶';
+      stopSyncLoop();
+      if (state === YT_STATE.ENDED) { ph = null; paintPh(); renderBeats(); }
+    }
+  },
+  onError: () => showBanner('YouTube playback unavailable.', false)
+});
+
 function stopPlay() {
   met.stop();
+  ytPlayer.pause();
+  ytPlaying = false;
+  stopSyncLoop();
   ph = null;
+  phProgress = 0;
+  metBarStart = null;
   paintPh();
   $('play').classList.remove('on');
   $('play').textContent = '▶';
   renderBeats();
 }
+
 $('play').addEventListener('click', () => {
-  if (met.running) return stopPlay();
-  ph = null;
-  met.start();
-  $('play').classList.add('on');
-  $('play').textContent = '■';
+  if (ytCfg.source === 'met') {
+    if (met.running) return stopPlay();
+    ph = null;
+    phProgress = 0;
+    metBarStart = null;
+    met.start();
+    $('play').classList.add('on');
+    $('play').textContent = '■';
+    startSyncLoop();
+    return;
+  }
+  const track = ytCfg[ytCfg.source];
+  if (!track?.id) {
+    $('yt-btn').click();
+    return;
+  }
+  if (ytPlaying) return stopPlay();
+  if (st.sel) {
+    const pos = timeToBarPosition({ timeSec: ytPlayer.getCurrentTime(), bpm: baseBpm, beats: met.beats, offset: track.offset || 0 });
+    if (pos.beforeStart || pos.barIndex < st.sel.a || pos.barIndex > st.sel.b) {
+      ytPlayer.seekTo(barTimeSeconds({ bpm: baseBpm, beats: met.beats, barIndex: st.sel.a, offset: track.offset || 0 }));
+    }
+  }
+  ytPlayer.setPlaybackRate(speed);
+  ytPlayer.play();
 });
-$('bpm-down').onclick = () => setBpm(met.bpm - 1);
-$('bpm-up').onclick = () => setBpm(met.bpm + 1);
-$('sig').onchange = e => { met.beats = +e.target.value; renderBeats(); };
+$('bpm-down').onclick = () => setBpm(baseBpm - 1, true);
+$('bpm-up').onclick = () => setBpm(baseBpm + 1, true);
+$('sig').onchange = e => setSig(e.target.value, true);
 $('countin').onchange = e => { met.countIn = e.target.checked; };
-met.onBeat = ({ beat, countIn }) => {
+met.onBeat = ({ time, beat, countIn }) => {
   [...$('beats').children].forEach((el, i) => el.classList.toggle('on', i === beat));
   if (countIn || beat !== 0) return;
   let lo, hi;
@@ -62,9 +208,72 @@ met.onBeat = ({ beat, countIn }) => {
     if (!st.loop && st.sel) return stopPlay();
     ph = lo;
   } else ph++;
+  metBarStart = time;
+  phProgress = 0;
   paintPh();
 };
 renderBeats();
+
+function syncSourceUi() {
+  $('source').value = ytCfg.source;
+  const track = ytCfg.source !== 'met' ? ytCfg[ytCfg.source] : null;
+  if (track?.id) {
+    $('yt-wrap').hidden = false;
+    $('yt-label').textContent = ytCfg.source === 'official' ? 'Official' : 'Backing';
+    ytPlayer.load(track.id, $('yt-player'));
+    ytPlayer.setPlaybackRate(speed);
+  } else {
+    $('yt-wrap').hidden = true;
+  }
+}
+
+$('source').onchange = e => {
+  stopPlay();
+  ytCfg.source = e.target.value;
+  if (ytCfg.source !== 'met' && !ytCfg[ytCfg.source]?.id) {
+    openYtDialog();
+  }
+  syncSourceUi();
+  persist();
+};
+
+$('yt-toggle').onclick = () => {
+  const collapsed = $('yt-wrap').classList.toggle('collapsed');
+  $('yt-toggle').textContent = collapsed ? 'Show video' : 'Hide video';
+};
+
+function openYtDialog() {
+  $('yt-official-url').value = ytCfg.official.id || '';
+  $('yt-official-off').value = ytCfg.official.offset || 0;
+  $('yt-backing-url').value = ytCfg.backing.id || '';
+  $('yt-backing-off').value = ytCfg.backing.offset || 0;
+  $('yt-dlg').showModal();
+}
+
+$('yt-btn').onclick = openYtDialog;
+$('yt-set-offset').onclick = () => {
+  const t = Number((ytPlayer.getCurrentTime() || 0).toFixed(2));
+  if (ytCfg.source === 'backing') $('yt-backing-off').value = t;
+  else $('yt-official-off').value = t;
+};
+$('yt-dlg').addEventListener('close', () => {
+  if ($('yt-dlg').returnValue !== 'ok') return;
+  const offRaw = $('yt-official-url').value.trim();
+  const backRaw = $('yt-backing-url').value.trim();
+  const offId = offRaw ? parseYouTubeId(offRaw) : '';
+  const backId = backRaw ? parseYouTubeId(backRaw) : '';
+  if ((offRaw && !offId) || (backRaw && !backId)) {
+    showBanner('Invalid YouTube URL or video ID.', false);
+  }
+  ytCfg.official = { id: offId || '', offset: Math.max(0, Number($('yt-official-off').value) || 0) };
+  ytCfg.backing = { id: backId || '', offset: Math.max(0, Number($('yt-backing-off').value) || 0) };
+  if (ytCfg.source === 'met') {
+    if (ytCfg.official.id) ytCfg.source = 'official';
+    else if (ytCfg.backing.id) ytCfg.source = 'backing';
+  }
+  syncSourceUi();
+  persist();
+});
 
 // ---- Tab rendering ----
 function esc(s) { return s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
@@ -80,20 +289,58 @@ function charsPerRow() {
   return Math.max(10, Math.floor(($('tab').clientWidth - 12) / cw));
 }
 
-function render(text) {
+function renderValidation(v) {
+  validation = v;
+  warnCursor = 0;
+  const badge = $('val-badge');
+  if (!v || !v.totalMeasures) { badge.hidden = true; return; }
+  badge.hidden = false;
+  const prefix = v.meter ? `${v.meter.label} · ` : '';
+  if (v.status === 'ok') {
+    badge.classList.remove('warn');
+    badge.textContent = `${prefix}${v.totalMeasures} bars · ✓`;
+  } else {
+    badge.classList.add('warn');
+    badge.textContent = `${prefix}${v.issues.length} bar warning${v.issues.length > 1 ? 's' : ''}`;
+  }
+}
+
+$('val-badge').onclick = () => {
+  if (!validation?.issues.length) return;
+  const issue = validation.issues[warnCursor % validation.issues.length];
+  warnCursor++;
+  const el = document.querySelector(`#tab .m[data-i="${issue.index}"]`);
+  el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+};
+
+function render(text, { isNew = false } = {}) {
   currentText = text;
   const el = $('tab');
   const parsed = parseTab(text);
   if (!parsed) {
+    renderValidation(null);
+    el.classList.remove('has-sel');
     el.innerHTML = `<p class="warn">Couldn't recognise a tab. Showing raw text.</p><pre class="raw">${esc(text)}</pre>`;
     return;
+  }
+  const v = validateTab(parsed);
+  if (isNew && v.meter) setSig(v.meter.beats);
+  renderValidation(v);
+  const issueMap = new Map();
+  for (const iss of v.issues) {
+    const prev = issueMap.get(iss.index);
+    issueMap.set(iss.index, prev ? `${prev}; ${iss.message}` : iss.message);
   }
   const rows = layoutRows(parsed, charsPerRow());
   el.innerHTML = rows.map(row => {
     if (row.text !== undefined) return `<pre class="tabrow text">${esc(row.text)}</pre>`;
     const names = row.names.map(n => esc(n.padEnd(1)) + '|').join('\n');
-    const ms = row.measures.map(m =>
-      `<span class="m" data-i="${m.index}">${row.names.map((_, s) => esc((m.lines[s] || '').padEnd(m.width - 1, '-')) + '|').join('\n')}</span>`).join('');
+    const ms = row.measures.map(m => {
+      const msg = issueMap.get(m.index);
+      const cls = msg ? 'm bar-warn' : 'm';
+      const title = msg ? ` title="${esc(msg)}"` : '';
+      return `<span class="${cls}" data-i="${m.index}"${title}>${row.names.map((_, s) => esc((m.lines[s] || '').padEnd(m.width - 1, '-')) + '|').join('\n')}</span>`;
+    }).join('');
     return `<div class="tabrow"><span class="nm">${names}</span>${ms}</div>`;
   }).join('');
   paintSel();
@@ -138,9 +385,20 @@ $('tab').addEventListener('touchend', e => {
 
 // ---- Sections and loop ----
 const persist = () => {
-  if (currentId && store.get(currentId)) store.update(currentId, { sel: st.sel, sections: st.sections, loop: st.loop });
+  if (currentId && store.get(currentId)) {
+    store.update(currentId, {
+      sel: st.sel,
+      sections: st.sections,
+      loop: st.loop,
+      bpm: baseBpm,
+      sig: met.beats,
+      speed,
+      yt: ytCfg
+    });
+  }
 };
 function paintSel() {
+  $('tab').classList.toggle('has-sel', !!st.sel);
   document.querySelectorAll('#tab .m').forEach(el => {
     const i = +el.dataset.i;
     el.classList.toggle('sel', !!st.sel && i >= st.sel.a && i <= st.sel.b);
@@ -212,14 +470,28 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--barh', $(
 
 // ---- Library ----
 function loadNew(text) {
+  stopPlay();
   currentId = null;
   resetState(null);
-  render(text);
+  ytCfg = defaultYt();
+  setSpeed(1);
+  syncSourceUi();
+  render(text, { isNew: true });
 }
 function openTab(tab) {
+  stopPlay();
   currentId = tab.id;
   localStorage.setItem('tt.last', tab.id);
   resetState(tab);
+  ytCfg = {
+    source: tab.yt?.source || 'met',
+    official: { id: tab.yt?.official?.id || '', offset: tab.yt?.official?.offset || 0 },
+    backing: { id: tab.yt?.backing?.id || '', offset: tab.yt?.backing?.offset || 0 }
+  };
+  setSpeed(tab.speed || 1);
+  setBpm(tab.bpm || 90);
+  setSig(tab.sig || 4);
+  syncSourceUi();
   render(tab.text);
   $('banner').hidden = true;
 }

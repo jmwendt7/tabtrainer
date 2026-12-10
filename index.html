@@ -12,6 +12,13 @@
   <p class="hint">Tap <b>Paste</b> to load a tab.<br><a href="install.html">Install the bookmarklet</a></p>
 </main>
 <div id="banner" hidden><span id="banner-msg"></span><button id="banner-save">Save</button><button id="banner-x" aria-label="Dismiss">✕</button></div>
+<div id="yt-wrap" hidden>
+  <div class="yt-bar">
+    <span id="yt-label">YouTube</span>
+    <button id="yt-toggle" type="button">Hide video</button>
+  </div>
+  <div id="yt-player"></div>
+</div>
 <nav id="bar">
   <div class="row r0" id="sec-bar" hidden>
     <span id="sec-info"></span>
@@ -22,7 +29,7 @@
     <button id="sec-clear" aria-label="Clear selection" hidden>✕</button>
   </div>
   <div class="row r1">
-    <button id="play" aria-label="Start metronome">▶</button>
+    <button id="play" aria-label="Start playback">▶</button>
     <button id="bpm-down" aria-label="Slower">−</button>
     <output id="bpm">90</output>
     <button id="bpm-up" aria-label="Faster">+</button>
@@ -32,12 +39,30 @@
       <option value="6">6/8</option>
       <option value="5">5/4</option>
       <option value="2">2/4</option>
+      <option value="7">7/8</option>
+      <option value="12">12/8</option>
+    </select>
+    <select id="speed" aria-label="Playback speed">
+      <option value="0.5">0.5×</option>
+      <option value="0.65">0.65×</option>
+      <option value="0.75">0.75×</option>
+      <option value="0.85">0.85×</option>
+      <option value="1" selected>1×</option>
     </select>
   </div>
   <div class="row r2">
     <label class="chk"><input type="checkbox" id="countin"> Count-in</label>
     <input type="range" id="tempo" min="30" max="240" value="90" aria-label="Tempo">
     <span id="beats" aria-hidden="true"></span>
+  </div>
+  <div class="row r-sync">
+    <select id="source" aria-label="Playback source">
+      <option value="met" selected>Metronome</option>
+      <option value="official">Official</option>
+      <option value="backing">Backing</option>
+    </select>
+    <button id="yt-btn" type="button">YT</button>
+    <button id="val-badge" type="button" hidden></button>
   </div>
   <div class="row r3">
     <button id="paste">Paste</button>
@@ -62,6 +87,34 @@
     <div class="row">
       <button value="cancel">Cancel</button>
       <button id="paste-ok" value="ok">Load</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="yt-dlg">
+  <form method="dialog" id="yt-form">
+    <h3>YouTube Sync</h3>
+    <label class="yt-field">
+      <span>Official URL or ID</span>
+      <input id="yt-official-url" type="text" placeholder="https://youtube.com/watch?v=...">
+    </label>
+    <label class="yt-field">
+      <span>Official bar 1 offset (sec)</span>
+      <input id="yt-official-off" type="number" step="0.1" min="0" value="0">
+    </label>
+    <label class="yt-field">
+      <span>Backing track URL or ID</span>
+      <input id="yt-backing-url" type="text" placeholder="https://youtu.be/...">
+    </label>
+    <label class="yt-field">
+      <span>Backing bar 1 offset (sec)</span>
+      <input id="yt-backing-off" type="number" step="0.1" min="0" value="0">
+    </label>
+    <div class="row">
+      <button id="yt-set-offset" type="button">Set bar 1 to current YT time</button>
+    </div>
+    <div class="row">
+      <button value="cancel">Cancel</button>
+      <button id="yt-ok" value="ok">Save</button>
     </div>
   </form>
 </dialog>

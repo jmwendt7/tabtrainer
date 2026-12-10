@@ -1,13 +1,15 @@
 import { Metronome } from './metronome.js';
-import { parseTab, layoutRows, validateTab } from './parser.js';
+import { parseTab, layoutRows, validateTab, extractSongQuery } from './parser.js';
 import * as store from './store.js';
-import { parseYouTubeId, effectiveBpm, barTimeSeconds, timeToBarPosition } from './sync.js';
-import { YouTubePlayer, YT_STATE } from './youtube.js';
+import { parseYouTubeId, effectiveBpm, barTimeSeconds, timeToBarPosition, buildYouTubeSearchQuery, youtubeSearchUrl } from './sync.js';
+import { YouTubePlayer, YT_STATE, searchYouTubeVideos } from './youtube.js';
 
 const $ = id => document.getElementById(id);
 const met = new Metronome();
 let currentText = '';
 let currentId = null;
+let currentName = '';
+let currentParsed = null;
 // Per-tab practice state, persisted with the tab: selected bars, named sections, loop flag.
 let st = { sel: null, sections: [], loop: false, activeSection: null };
 let picking = false;
@@ -176,7 +178,7 @@ $('play').addEventListener('click', () => {
   }
   const track = ytCfg[ytCfg.source];
   if (!track?.id) {
-    $('yt-btn').click();
+    openYtDialog({ autoFind: true });
     return;
   }
   if (ytPlaying) return stopPlay();
@@ -231,7 +233,7 @@ $('source').onchange = e => {
   stopPlay();
   ytCfg.source = e.target.value;
   if (ytCfg.source !== 'met' && !ytCfg[ytCfg.source]?.id) {
-    openYtDialog();
+    openYtDialog({ autoFind: true });
   }
   syncSourceUi();
   persist();
@@ -242,15 +244,97 @@ $('yt-toggle').onclick = () => {
   $('yt-toggle').textContent = collapsed ? 'Show video' : 'Hide video';
 };
 
-function openYtDialog() {
+let ytQueryTabKey = '';
+let ytSearchSeq = 0;
+
+function updateYtSearchLinks() {
+  const q = $('yt-query').value.trim();
+  const offUrl = youtubeSearchUrl(buildYouTubeSearchQuery(q, 'official'));
+  const backUrl = youtubeSearchUrl(buildYouTubeSearchQuery(q, 'backing'));
+  $('yt-official-link').href = offUrl || 'https://www.youtube.com/';
+  $('yt-official-link').hidden = !offUrl;
+  $('yt-backing-link').href = backUrl || 'https://www.youtube.com/';
+  $('yt-backing-link').hidden = !backUrl;
+}
+
+function formatDuration(sec) {
+  if (!sec) return '';
+  const m = Math.floor(sec / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function renderYtResults(container, results, inputEl) {
+  if (!results.length) {
+    container.innerHTML = '<p class="yt-res-empty">No results found. Use Search YT ↗ above.</p>';
+    return;
+  }
+  container.innerHTML = results.map(r => {
+    const dur = formatDuration(r.durationSec);
+    const meta = [r.channel, dur].filter(Boolean).join(' · ');
+    return `<button type="button" class="yt-res-btn" data-id="${esc(r.id)}"><span class="yt-res-title">${esc(r.title)}</span>${meta ? `<span class="yt-res-meta">${esc(meta)}</span>` : ''}</button>`;
+  }).join('');
+  container.querySelectorAll('.yt-res-btn').forEach(btn => {
+    btn.onclick = () => { inputEl.value = btn.dataset.id; };
+  });
+}
+
+async function findVideos() {
+  const q = $('yt-query').value.trim();
+  updateYtSearchLinks();
+  if (!q) return;
+  const seq = ++ytSearchSeq;
+  $('yt-find').disabled = true;
+  $('yt-find').textContent = 'Searching…';
+  $('yt-official-results').innerHTML = '<p class="yt-res-empty">Searching…</p>';
+  $('yt-backing-results').innerHTML = '<p class="yt-res-empty">Searching…</p>';
+  try {
+    const [offRes, backRes] = await Promise.all([
+      searchYouTubeVideos(buildYouTubeSearchQuery(q, 'official')),
+      searchYouTubeVideos(buildYouTubeSearchQuery(q, 'backing'))
+    ]);
+    if (seq !== ytSearchSeq) return;
+    renderYtResults($('yt-official-results'), offRes.results, $('yt-official-url'));
+    renderYtResults($('yt-backing-results'), backRes.results, $('yt-backing-url'));
+    if (!$('yt-official-url').value.trim() && offRes.results.length) {
+      $('yt-official-url').value = offRes.results[0].id;
+    }
+    if (!$('yt-backing-url').value.trim() && backRes.results.length) {
+      $('yt-backing-url').value = backRes.results[0].id;
+    }
+  } finally {
+    if (seq === ytSearchSeq) {
+      $('yt-find').disabled = false;
+      $('yt-find').textContent = 'Find videos';
+    }
+  }
+}
+
+function openYtDialog({ autoFind = false } = {}) {
   $('yt-official-url').value = ytCfg.official.id || '';
   $('yt-official-off').value = ytCfg.official.offset || 0;
   $('yt-backing-url').value = ytCfg.backing.id || '';
   $('yt-backing-off').value = ytCfg.backing.offset || 0;
+  const tabKey = `${currentId || ''}:${currentText}`;
+  if (!$('yt-query').value.trim() || tabKey !== ytQueryTabKey) {
+    ytQueryTabKey = tabKey;
+    $('yt-query').value = extractSongQuery(currentParsed, currentName);
+    $('yt-official-results').innerHTML = '';
+    $('yt-backing-results').innerHTML = '';
+  }
+  updateYtSearchLinks();
   $('yt-dlg').showModal();
+  if (autoFind && $('yt-query').value.trim() && !ytCfg.official.id && !ytCfg.backing.id) {
+    findVideos();
+  }
 }
 
-$('yt-btn').onclick = openYtDialog;
+$('yt-btn').onclick = () => openYtDialog();
+$('yt-query').oninput = updateYtSearchLinks;
+$('yt-query').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); findVideos(); }
+});
+$('yt-find').onclick = findVideos;
 $('yt-set-offset').onclick = () => {
   const t = Number((ytPlayer.getCurrentTime() || 0).toFixed(2));
   if (ytCfg.source === 'backing') $('yt-backing-off').value = t;
@@ -317,6 +401,7 @@ function render(text, { isNew = false } = {}) {
   currentText = text;
   const el = $('tab');
   const parsed = parseTab(text);
+  currentParsed = parsed;
   if (!parsed) {
     renderValidation(null);
     el.classList.remove('has-sel');
@@ -472,6 +557,7 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--barh', $(
 function loadNew(text) {
   stopPlay();
   currentId = null;
+  currentName = '';
   resetState(null);
   ytCfg = defaultYt();
   setSpeed(1);
@@ -481,6 +567,7 @@ function loadNew(text) {
 function openTab(tab) {
   stopPlay();
   currentId = tab.id;
+  currentName = tab.name || '';
   localStorage.setItem('tt.last', tab.id);
   resetState(tab);
   ytCfg = {
@@ -502,6 +589,7 @@ function saveCurrent() {
   if (name === null) return;
   const tab = store.add(name, currentText);
   currentId = tab.id;
+  currentName = tab.name || '';
   persist();
   localStorage.setItem('tt.last', tab.id);
   showBanner('Saved.', false);
@@ -523,7 +611,11 @@ $('lib-list').addEventListener('click', e => {
   if (e.target.closest('.open')) { openTab(tab); $('lib-dlg').close(); }
   else if (e.target.closest('.ren')) {
     const n = prompt('Rename tab', tab.name);
-    if (n !== null) { store.rename(tab.id, n); renderLibrary(); }
+    if (n !== null) {
+      store.rename(tab.id, n);
+      if (currentId === tab.id) currentName = n.trim() || 'Untitled';
+      renderLibrary();
+    }
   } else if (e.target.closest('.del') && confirm(`Delete "${tab.name}"?`)) {
     store.remove(tab.id);
     if (currentId === tab.id) { currentId = null; localStorage.removeItem('tt.last'); }

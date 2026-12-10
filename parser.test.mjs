@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { parseTab, layoutRows, extractMeter, validateTab } from './parser.js';
+import { parseTab, layoutRows, extractMeter, validateTab, extractSongQuery } from './parser.js';
 
 const standard = `Intro
 e|--0--3--|--5--0--|--3--|
@@ -135,5 +135,41 @@ B|-0-|-1-|-2-|`;
 const vMismatch = validateTab(parseTab(narrow));
 assert.equal(vMismatch.status, 'warn');
 assert.ok(vMismatch.issues.some(i => i.kind === 'meter-mismatch'));
+
+// extractSongQuery: Title/Artist metadata labels
+const metaTab = parseTab(`Artist: Pink Floyd
+Title: Wish You Were Here
+Tuning: Standard
+e|--0--|
+B|--1--|`);
+assert.equal(extractSongQuery(metaTab), 'Pink Floyd - Wish You Were Here');
+
+// extractSongQuery: Artist - Song header ignoring [Intro], Tuning, Time, chords, URLs
+const headerTab = parseTab(`https://example.com/tab
+[Intro]
+Tuning: Drop D
+Time: 4/4
+Capo 2
+Em G D
+Nirvana - Come As You Are
+e|--0--|
+B|--0--|`);
+assert.equal(extractSongQuery(headerTab), 'Nirvana - Come As You Are');
+
+// extractSongQuery: Song by Artist header
+const byTab = parseTab(`Blackbird by The Beatles
+e|--0--|
+B|--1--|`);
+assert.equal(extractSongQuery(byTab), 'The Beatles - Blackbird');
+
+// extractSongQuery: fallback name (ignoring Untitled)
+const plainTab = parseTab(`[Intro]
+Tuning: EADGBE
+e|--0--|
+B|--1--|`);
+assert.equal(extractSongQuery(plainTab, 'My Saved Song'), 'My Saved Song');
+assert.equal(extractSongQuery(plainTab, 'Untitled'), '');
+assert.equal(extractSongQuery(null, 'Fallback Song'), 'Fallback Song');
+assert.equal(extractSongQuery(null, ''), '');
 
 console.log('parser ok');

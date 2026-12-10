@@ -1,5 +1,12 @@
 import assert from 'node:assert';
-import { parseYouTubeId, effectiveBpm, barTimeSeconds, timeToBarPosition } from './sync.js';
+import {
+  parseYouTubeId,
+  effectiveBpm,
+  barTimeSeconds,
+  timeToBarPosition,
+  buildYouTubeSearchQuery,
+  youtubeSearchUrl
+} from './sync.js';
 
 // parseYouTubeId
 assert.equal(parseYouTubeId('dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
@@ -39,5 +46,19 @@ assert.equal(bar2.barIndex, 2);
 assert.equal(bar2.beforeStart, false);
 assert.ok(bar2.progress >= 0 && bar2.progress < 1);
 assert.ok(Math.abs(bar2.progress - 0.25) < 1e-6);
+
+// buildYouTubeSearchQuery
+assert.equal(buildYouTubeSearchQuery('Nirvana - Come As You Are', 'official'), 'Nirvana - Come As You Are official music video');
+assert.equal(buildYouTubeSearchQuery('  Nirvana - Come As You Are  ', 'backing'), 'Nirvana - Come As You Are guitar backing track');
+assert.equal(buildYouTubeSearchQuery('   ', 'official'), '');
+assert.equal(buildYouTubeSearchQuery('', 'backing'), '');
+assert.equal(buildYouTubeSearchQuery(null, 'official'), '');
+
+// youtubeSearchUrl
+assert.equal(
+  youtubeSearchUrl('Nirvana - Come As You Are official music video'),
+  'https://www.youtube.com/results?search_query=Nirvana%20-%20Come%20As%20You%20Are%20official%20music%20video'
+);
+assert.equal(youtubeSearchUrl('  '), '');
 
 console.log('sync ok');

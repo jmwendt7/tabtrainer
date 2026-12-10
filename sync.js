@@ -44,3 +44,16 @@ export function timeToBarPosition({ timeSec, bpm, beats, offset = 0 }) {
   const progress = Math.min(0.999999, Math.max(0, exact - barIndex));
   return { barIndex, progress, beforeStart: false };
 }
+
+export function buildYouTubeSearchQuery(songQuery, kind) {
+  const q = typeof songQuery === 'string' ? songQuery.trim() : '';
+  if (!q) return '';
+  if (kind === 'official') return `${q} official music video`;
+  if (kind === 'backing') return `${q} guitar backing track`;
+  return q;
+}
+
+export function youtubeSearchUrl(query) {
+  const q = typeof query === 'string' ? query.trim() : '';
+  return q ? `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}` : '';
+}

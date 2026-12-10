@@ -1,3 +1,53 @@
+import { parseYouTubeId, youtubeSearchUrl } from './sync.js';
+
+function normalizeItems(items) {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item.videoId || item.id || (typeof item.url === 'string' && item.url.startsWith('/') ? `https://youtube.com${item.url}` : item.url);
+    const id = parseYouTubeId(raw);
+    const title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!id || !title || seen.has(id)) continue;
+    seen.add(id);
+    const channel = String(item.uploaderName || item.author || '').trim();
+    const rawDur = Number(item.duration ?? item.lengthSeconds);
+    const durationSec = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0;
+    out.push({ id, title, channel, durationSec });
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+export async function searchYouTubeVideos(query, { fetchImpl = fetch, timeoutMs = 5000 } = {}) {
+  const q = typeof query === 'string' ? query.trim() : '';
+  if (!q) return { results: [], searchUrl: '' };
+  const searchUrl = youtubeSearchUrl(q);
+  const enc = encodeURIComponent(q);
+  const endpoints = [
+    { url: `https://pipedapi.kavin.rocks/search?q=${enc}&filter=videos`, extract: d => d?.items },
+    { url: `https://inv.nadeko.net/api/v1/search?q=${enc}&type=video`, extract: d => d },
+    { url: `https://vid.puffyan.us/api/v1/search?q=${enc}&type=video`, extract: d => d }
+  ];
+  for (const ep of endpoints) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(ep.url, { signal: controller.signal });
+      if (!res?.ok) continue;
+      const data = await res.json();
+      const results = normalizeItems(ep.extract(data));
+      if (results.length) return { results, searchUrl };
+    } catch {
+      // try next endpoint
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { results: [], searchUrl };
+}
+
 let apiPromise = null;
 
 function loadApi() {

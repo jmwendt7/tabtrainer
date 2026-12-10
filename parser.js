@@ -184,3 +184,65 @@ export function validateTab(parsed, options = {}) {
   }
   return { meter, expectedWidth, totalMeasures: widths.length, issues, status: issues.length ? 'warn' : 'ok' };
 }
+
+const META_TITLE_RE = /^(?:title|song|track)\s*:\s*(.+)$/i;
+const META_ARTIST_RE = /^(?:artist|band|by|performed\s+by)\s*:\s*(.+)$/i;
+const SECTION_RE = /^\[[^\]]+\]$|^(?:intro|verse|chorus|bridge|outro|solo|pre-chorus|interlude|riff|tab|tablature)(?:\s*\d+)?[:\-\s]*$/i;
+const SKIP_LINE_RE = /^(?:tuning|capo|tempo|time(?:\s+signature)?|meter|key|bpm|difficulty|instrument|transcribed\s+by|tabbed\s+by|chords(?:\s+used)?)\b\s*[:=-]?|^https?:\/\/|^www\.|^(?:standard|drop\s+[a-g][#b]?|half\s+step\s+down|full\s+step\s+down)(?:\s+tuning)?$|^[A-Ga-g][#b]?(?:\s+[A-Ga-g][#b]?){5}$|^\d+\s*bpm$|^(?:2|3|4|5|6|7|9|12)\/(?:2|4|8|16)\b|^[-=*_~#|/\s]+$/i;
+const CHORD_TOKEN_RE = /^[A-G][#b]?(?:m|maj|min|dim|aug|sus|add)?\d*(?:\/[A-G][#b]?)?$/;
+
+function isChordOnlyLine(line) {
+  const tokens = line.trim().split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every(t => CHORD_TOKEN_RE.test(t));
+}
+
+function cleanHeaderLine(line) {
+  return line.replace(/\s+/g, ' ').trim();
+}
+
+export function extractSongQuery(parsed, fallbackName = '') {
+  const blocks = Array.isArray(parsed?.blocks) ? parsed.blocks : [];
+  const firstTabIdx = blocks.findIndex(b => b.type === 'tab');
+  const headerBlocks = (firstTabIdx >= 0 ? blocks.slice(0, firstTabIdx) : blocks).filter(b => b.type === 'text');
+  const allTextBlocks = blocks.filter(b => b.type === 'text');
+
+  let title = '';
+  let artist = '';
+  for (const b of allTextBlocks) {
+    for (const raw of b.lines || []) {
+      const line = cleanHeaderLine(raw);
+      if (!line) continue;
+      const mt = META_TITLE_RE.exec(line);
+      if (mt && !title) { title = mt[1].trim(); continue; }
+      const ma = META_ARTIST_RE.exec(line);
+      if (ma && !artist) { artist = ma[1].trim(); }
+    }
+  }
+  if (artist && title) return `${artist} - ${title}`;
+  if (title) return title;
+
+  const cleanLines = [];
+  for (const b of headerBlocks) {
+    for (const raw of b.lines || []) {
+      const line = cleanHeaderLine(raw);
+      if (!line || SECTION_RE.test(line) || SKIP_LINE_RE.test(line) || isChordOnlyLine(line)) continue;
+      cleanLines.push(line);
+    }
+  }
+
+  if (cleanLines.length) {
+    const first = cleanLines[0];
+    const dash = /^(.+?)\s+[-–—]\s+(.+)$/.exec(first);
+    if (dash) return `${dash[1].trim()} - ${dash[2].trim()}`;
+    const by = /^(.+?)\s+by\s+(.+)$/i.exec(first);
+    if (by) return `${by[2].trim()} - ${by[1].trim()}`;
+    if (cleanLines.length >= 2 && !/^(.+?)\s+[-–—]\s+(.+)$/.test(cleanLines[1])) {
+      return `${first} - ${cleanLines[1]}`;
+    }
+    return first;
+  }
+
+  if (artist) return artist;
+  const fb = typeof fallbackName === 'string' ? fallbackName.trim() : '';
+  return fb && fb.toLowerCase() !== 'untitled' ? fb : '';
+}

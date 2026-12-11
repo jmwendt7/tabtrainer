@@ -1,10 +1,14 @@
 import { Metronome } from './metronome.js';
 import { parseTab, layoutRows } from './parser.js';
+import { importSongsterr, scoreLayout } from './score.js';
+import { ScorePlayer } from './score-player.js';
 import * as store from './store.js';
 
 const $ = id => document.getElementById(id);
 const met = new Metronome();
+const player = new ScorePlayer(met);
 let currentText = '';
+let currentScore = null;
 let currentId = null;
 // Per-tab practice state, persisted with the tab: selected bars, named sections, loop flag.
 let st = { sel: null, sections: [], loop: false, activeSection: null };
@@ -30,6 +34,7 @@ function paintPh() {
 }
 function stopPlay() {
   met.stop();
+  player.stop();
   ph = null;
   paintPh();
   $('play').classList.remove('on');
@@ -37,9 +42,15 @@ function stopPlay() {
   renderBeats();
 }
 $('play').addEventListener('click', () => {
-  if (met.running) return stopPlay();
+  if (met.running || player.running) return stopPlay();
   ph = null;
-  met.start();
+  if (currentScore) {
+    const first = st.sel?.a ?? 0;
+    const last = st.sel?.b ?? currentScore.measures.length - 1;
+    met.beats = currentScore.measures[first].signature[0];
+    renderBeats();
+    player.start(currentScore, first, last, !!st.sel && st.loop);
+  } else met.start();
   $('play').classList.add('on');
   $('play').textContent = '■';
 });
@@ -64,6 +75,15 @@ met.onBeat = ({ beat, countIn }) => {
   } else ph++;
   paintPh();
 };
+player.onBeat = ({ bar, beat, countIn }) => {
+  if (!countIn) {
+    const beats = currentScore.measures[bar].signature[0];
+    if (met.beats !== beats) { met.beats = beats; renderBeats(); }
+    if (ph !== bar) { ph = bar; paintPh(); }
+  }
+  [...$('beats').children].forEach((el, i) => el.classList.toggle('on', i === beat));
+};
+player.onEnd = stopPlay;
 renderBeats();
 
 // ---- Tab rendering ----
@@ -83,7 +103,7 @@ function charsPerRow() {
 function render(text) {
   currentText = text;
   const el = $('tab');
-  const parsed = parseTab(text);
+  const parsed = currentScore ? scoreLayout(currentScore) : parseTab(text);
   if (!parsed) {
     el.innerHTML = `<p class="warn">Couldn't recognise a tab. Showing raw text.</p><pre class="raw">${esc(text)}</pre>`;
     return;
@@ -168,6 +188,7 @@ function resetState(saved) {
 $('tab').addEventListener('click', e => {
   const m = e.target.closest('.m');
   if (!m) return;
+  if (player.running) stopPlay();
   const i = +m.dataset.i;
   if (picking) {
     st.sel = { a: Math.min(st.sel.a, i), b: Math.max(st.sel.a, i) };
@@ -180,8 +201,8 @@ $('tab').addEventListener('click', e => {
   persist();
   paintSel();
 });
-$('sec-clear').onclick = () => { st.sel = null; picking = false; st.activeSection = null; persist(); paintSel(); };
-$('loop').onclick = () => { st.loop = !st.loop; persist(); paintSel(); };
+$('sec-clear').onclick = () => { if (player.running) stopPlay(); st.sel = null; picking = false; st.activeSection = null; persist(); paintSel(); };
+$('loop').onclick = () => { if (player.running) stopPlay(); st.loop = !st.loop; persist(); paintSel(); };
 $('sec-save').onclick = () => {
   const name = prompt('Name this section', `Bars ${st.sel.a + 1}–${st.sel.b + 1}`);
   if (name === null) return;
@@ -191,6 +212,7 @@ $('sec-save').onclick = () => {
   paintSel();
 };
 $('sec-pick').onchange = e => {
+  if (player.running) stopPlay();
   const s = st.sections[+e.target.value];
   if (!s) { st.activeSection = null; return paintSel(); }
   st.sel = { a: s.a, b: s.b };
@@ -212,13 +234,35 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--barh', $(
 
 // ---- Library ----
 function loadNew(text) {
+  stopPlay();
   currentId = null;
+  currentScore = null;
+  $('sig').disabled = false;
+  met.beats = +$('sig').value;
+  renderBeats();
   resetState(null);
   render(text);
 }
+function loadScore(score) {
+  stopPlay();
+  currentId = null;
+  currentScore = score;
+  $('sig').disabled = true;
+  met.beats = score.measures[0].signature[0];
+  setBpm(score.tempos.find(t => t.measure === 0 && t.position === 0)?.bpm || 90);
+  renderBeats();
+  resetState(null);
+  render(score.title);
+}
 function openTab(tab) {
+  stopPlay();
   currentId = tab.id;
   localStorage.setItem('tt.last', tab.id);
+  currentScore = tab.score || null;
+  $('sig').disabled = !!currentScore;
+  met.beats = currentScore ? currentScore.measures[0].signature[0] : +$('sig').value;
+  if (currentScore) setBpm(currentScore.tempos.find(t => t.measure === 0 && t.position === 0)?.bpm || 90);
+  renderBeats();
   resetState(tab);
   render(tab.text);
   $('banner').hidden = true;
@@ -226,9 +270,11 @@ function openTab(tab) {
 function saveCurrent() {
   if (!currentText) return showBanner('Nothing to save yet.', false);
   if (currentId && store.get(currentId)) return showBanner('Already saved.', false);
-  const name = prompt('Name this tab', 'Untitled');
+  const name = prompt('Name this tab', currentScore?.title || 'Untitled');
   if (name === null) return;
-  const tab = store.add(name, currentText);
+  let tab;
+  try { tab = store.add(name, currentText, currentScore); }
+  catch (error) { return showBanner(`Could not save tab: ${error.message}`, false); }
   currentId = tab.id;
   persist();
   localStorage.setItem('tt.last', tab.id);
@@ -304,6 +350,31 @@ function importFromHash() {
   showBanner('Tab loaded. Save it?', true);
 }
 importFromHash();
+if (location.hash === '#songsterr-import' && window.opener) {
+  const songsterrOrigins = ['https://www.songsterr.com', 'https://songsterr.com'];
+  let received = false;
+  const announce = () => songsterrOrigins.forEach(origin => window.opener.postMessage({ type: 'tabtrainer-ready' }, origin));
+  const timer = setInterval(announce, 500);
+  addEventListener('message', e => {
+    if (received || e.source !== window.opener || !songsterrOrigins.includes(e.origin) ||
+        !['tabtrainer-songsterr', 'tabtrainer-songsterr-error'].includes(e.data?.type)) return;
+    received = true;
+    clearInterval(timer);
+    history.replaceState(null, '', location.pathname + location.search);
+    if (e.data.type === 'tabtrainer-songsterr-error') {
+      showBanner(`Import failed: ${e.data.message}`, false);
+      return;
+    }
+    try {
+      const score = importSongsterr(e.data.meta, e.data.track, e.data.revision);
+      loadScore(score);
+      showBanner(['Songsterr track loaded. Save it?', ...score.warnings].join(' '), true);
+    } catch (error) {
+      showBanner(`Import failed: ${error.message}`, false);
+    }
+  });
+  announce();
+}
 if (!currentText) {
   const last = store.get(localStorage.getItem('tt.last'));
   if (last) openTab(last);

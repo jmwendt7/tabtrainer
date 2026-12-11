@@ -24,6 +24,11 @@ a{color:#6af}
 <li>Bookmark any page (⋮ → ☆), then edit the bookmark: name "Send to Tab Trainer", paste the copied text as the URL.</li>
 <li>On a GuitareTAB tab page, type "Send" in the address bar and tap the bookmark suggestion (opening from the Bookmarks list won't run it).</li>
 </ol>
+<h2>Songsterr</h2>
+<p>Install this second bookmarklet the same way. On a Songsterr song page, run it and choose a pitched track. It opens Tab Trainer in a new tab; allow pop-ups if prompted.</p>
+<textarea id="songsterr-code" rows="6" readonly></textarea>
+<p><button id="songsterr-copy">Copy Songsterr bookmarklet</button> <span id="songsterr-ok"></span></p>
+<p>Songsterr's data format is unofficial and may change or block access. Use only material you are permitted to import. Playback is synthesized, not the original recording; unsupported musical effects are reported when a track loads.</p>
 <p><a href="./">Back to the app</a></p>
 <script>
 const app = new URL('./', location.href).href;
@@ -48,5 +53,76 @@ box.value = code;
 document.getElementById('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(code); document.getElementById('ok').textContent = 'Copied'; }
   catch { box.select(); document.getElementById('ok').textContent = 'Press and hold, then Copy'; }
+};
+function sendSongsterr(APP) {
+  if (!/^https:\/\/(www\.)?songsterr\.com$/.test(location.origin)) {
+    alert('Open a Songsterr song page first.');
+    return;
+  }
+  var meta;
+  try { meta = JSON.parse(document.getElementById('state').textContent).meta.current; }
+  catch (error) { alert('Cannot read Songsterr song data. Reload the song page and try again.'); return; }
+  if (!meta || !Number.isSafeInteger(meta.songId) || !Number.isSafeInteger(meta.revisionId) ||
+      typeof meta.image !== 'string' || !meta.image || !Array.isArray(meta.tracks) || !meta.tracks.length) {
+    alert('Songsterr song data is incomplete.');
+    return;
+  }
+  var tracks = meta.tracks.filter(function (t) { return Number.isSafeInteger(t.partId) && t.partId >= 0; });
+  if (!tracks.length) { alert('No tracks found.'); return; }
+  var choices = tracks.map(function (t, i) {
+    return (i + 1) + '. ' + (t.name || t.title || t.instrument || 'Part ' + t.partId) + (t.isDrums ? ' (drums unsupported)' : '');
+  }).join('\n');
+  var selection = prompt('Choose a track number:\n' + choices, '1');
+  if (selection === null) return;
+  if (!/^\d+$/.test(selection) || +selection < 1 || +selection > tracks.length) { alert('Invalid track number.'); return; }
+  var track = tracks[+selection - 1];
+  if (track.isDrums || track.instrumentId === 1024) { alert('Choose a pitched track; drums are not supported.'); return; }
+  var origin = new URL(APP).origin;
+  var target = window.open(APP + '#songsterr-import', '_blank');
+  if (!target) { alert('The new tab was blocked. Allow pop-ups and try again.'); return; }
+  var ready = false, payload = null;
+  function send() {
+    if (!ready || !payload) return;
+    target.postMessage(payload, origin);
+    window.removeEventListener('message', onMessage);
+  }
+  function onMessage(event) {
+    if (event.origin !== origin || event.source !== target || !event.data || event.data.type !== 'tabtrainer-ready') return;
+    ready = true;
+    send();
+  }
+  window.addEventListener('message', onMessage);
+  (async function () {
+    try {
+      var path = '/' + meta.songId + '/' + meta.revisionId + '/' + encodeURIComponent(meta.image) + '/' + track.partId + '.json';
+      var hosts = ['https://dqsljvtekg760.cloudfront.net', 'https://d3d3l6a6rcgkaf.cloudfront.net'];
+      var response, lastError;
+      for (var host of hosts) {
+        try {
+          response = await fetch(host + path, { signal: AbortSignal.timeout(15000) });
+          if (response.ok) break;
+          lastError = 'HTTP ' + response.status;
+        } catch (error) { lastError = error.message; }
+        response = null;
+      }
+      if (!response) throw new Error('Cannot fetch the track (CORS, network, or CDN error: ' + lastError + ').');
+      var revision = await response.json();
+      payload = { type: 'tabtrainer-songsterr', meta: meta, track: track, revision: revision };
+    } catch (error) {
+      payload = { type: 'tabtrainer-songsterr-error', message: error.message };
+    }
+    send();
+  })();
+  setTimeout(function () {
+    window.removeEventListener('message', onMessage);
+    if (!ready) alert('Tab Trainer did not respond. Open the new tab and try again.');
+  }, 45000);
+}
+const songsterrCode = 'javascript:(' + sendSongsterr.toString().replace(/\s*\n\s*/g, ' ') + ')(' + JSON.stringify(app) + ')';
+const songsterrBox = document.getElementById('songsterr-code');
+songsterrBox.value = songsterrCode;
+document.getElementById('songsterr-copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(songsterrCode); document.getElementById('songsterr-ok').textContent = 'Copied'; }
+  catch { songsterrBox.select(); document.getElementById('songsterr-ok').textContent = 'Press and hold, then Copy'; }
 };
 </script></body></html>

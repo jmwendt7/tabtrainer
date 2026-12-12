@@ -16,6 +16,7 @@ button, select { min-height: 44px; min-width: 44px; font-size: 18px; border-radi
 #play.on { background: #c43; border-color: #c43; }
 #bpm { min-width: 44px; text-align: center; font-size: 22px; font-variant-numeric: tabular-nums; }
 .chk { font-size: 14px; display: flex; align-items: center; gap: 4px; }
+.chk[hidden] { display: none; }
 #beats { margin-left: auto; display: flex; gap: 4px; }
 #beats i { width: 11px; height: 11px; border-radius: 50%; background: #444; }
 #beats i.on { background: #fc3; }

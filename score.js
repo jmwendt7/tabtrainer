@@ -31,7 +31,7 @@ export function importSongsterr(meta, track, revision) {
       !tuning.every(n => Number.isInteger(n) && n >= 0 && n <= 127)) {
     throw new Error('This track has no usable string tuning.');
   }
-  const warnings = new Set(['Playback is synthesized; musical effects and dynamics are not reproduced.']);
+  const warnings = new Set(['Playback is synthesized; slides, bends and legato are approximate. Other effects and dynamics are not reproduced.']);
   let signature = [4, 4];
   const measures = revision.measures.map((measure, index) => {
     if (measure.signature !== undefined) {
@@ -42,7 +42,7 @@ export function importSongsterr(meta, track, revision) {
       signature = measure.signature.slice();
     }
     if (measure.repeat || measure.repeatCount || measure.repeatStart || measure.alternateEnding) warnings.add('Repeats and alternate endings play in written order.');
-    if (measure.tripletFeel) warnings.add('Swing is not applied.');
+    if (measure.tripletFeel && measure.tripletFeel !== 'off') warnings.add('Swing is not applied.');
     const length = 4 * signature[0] / signature[1];
     const voices = (measure.voices || []).map((voice, voiceIndex) => {
       let start = 0;
@@ -62,16 +62,33 @@ export function importSongsterr(meta, track, revision) {
                 !Number.isInteger(note.fret) || note.fret < 0 || tuning[note.string] + note.fret > 127) {
               throw new Error(`Bar ${index + 1}, voice ${voiceIndex + 1} has an invalid note.`);
             }
-            if (note.hp || note.slide || note.bend || note.harmonic || note.vibrato || note.palmMute || note.letRing) {
-              warnings.add('Articulations and effects are not reproduced.');
+            let bend;
+            if (note.bend) {
+              const points = note.bend.points;
+              if (!Array.isArray(points) || !points.length || points.some((p, i) =>
+                !Number.isFinite(p.position) || p.position < 0 || p.position > 60 ||
+                !Number.isFinite(p.tone) || (i > 0 && p.position < points[i - 1].position))) {
+                warnings.add('Some bends have invalid or missing points and are omitted.');
+              } else bend = points.map(p => ({ position: p.position, tone: p.tone }));
             }
-            notes.push({ string: note.string, fret: note.fret, midi: tuning[note.string] + note.fret, tie: !!note.tie });
+            const slides = ['shift', 'legato'];
+            const slide = typeof note.slide === 'string' ? note.slide.toLowerCase() : undefined;
+            if (slide && !slides.includes(slide)) warnings.add('Some slide types are not reproduced.');
+            notes.push({
+              string: note.string, fret: note.fret, midi: tuning[note.string] + note.fret,
+              tie: !!note.tie, hp: !!note.hp, slide, bend
+            });
           }
         }
-        beats.push({ start, duration: len, notes });
+        const rhythm = Array.isArray(beat.duration) && beat.duration[0] > 0 && beat.duration[1] > 0
+          ? `${beat.duration[0]}/${beat.duration[1]}` : `${Number((len / 4).toFixed(4))}`;
+        beats.push({ start, duration: len, rhythm, notes });
         start += len;
       }
       if (start > length + 1e-7) throw new Error(`Bar ${index + 1} is longer than its time signature.`);
+      if (beats.length && !measure.rest && !voice.rest && start < length - 1e-7) {
+        warnings.add('Some voices are shorter than their bars; playback pads the remaining time with silence.');
+      }
       return beats;
     });
     return { signature: signature.slice(), length, voices };
@@ -91,18 +108,45 @@ export function importSongsterr(meta, track, revision) {
 }
 
 export function scoreLayout(score) {
-  const names = score.tuning.map(n => pitchNames[n % 12]);
-  return { blocks: [{ type: 'text', lines: [score.title] }, {
+  const voices = Math.max(1, ...score.measures.map(m => m.voices.length));
+  const names = [...Array.from({ length: voices }, (_, i) => `R${i + 1}`), ...score.tuning.map(n => pitchNames[n % 12])];
+  const targets = new Map(), previous = new Map();
+  let barStart = 0;
+  for (const measure of score.measures) {
+    measure.voices.forEach((voice, vi) => {
+      for (const beat of voice) for (const note of beat.notes) {
+        const key = `${vi}:${note.string}`, prev = previous.get(key);
+        const pos = barStart + beat.start;
+        if (prev && Math.abs(prev.end - pos) < 1e-7) targets.set(prev.note, note);
+        previous.set(key, { note, end: pos + beat.duration });
+      }
+    });
+    barStart += measure.length;
+  }
+  const noteText = note => {
+    if (!note) return '';
+    const target = targets.get(note);
+    const hp = note.hp ? target ? (target.fret > note.fret ? 'h' : target.fret < note.fret ? 'p' : 'l') : 'l' : '';
+    const slide = note.slide ? target && ['shift', 'legato'].includes(note.slide)
+      ? (target.fret > note.fret ? '/' : target.fret < note.fret ? '\\' : 's') : 's' : '';
+    const bend = note.bend ? `b${Math.max(...note.bend.map(p => p.tone)) / 100}` : '';
+    return `${note.fret}${note.tie ? '~' : ''}${hp}${slide}${bend}`;
+  };
+  return { blocks: [{ type: 'text', lines: [score.title, 'R = duration (whole notes), r = rest', 'h/p = hammer/pull, /\\ = slide, b = bend (semitones), ~ = tie'] }, {
     type: 'tab', names,
     measures: score.measures.map(measure => {
-      const positions = [...new Set(measure.voices.flatMap(v => v.filter(b => b.notes.length).map(b => b.start)))].sort((a, b) => a - b);
+      const positions = [...new Set(measure.voices.flatMap(v => v.map(b => b.start)))].sort((a, b) => a - b);
       const lines = names.map(() => '');
       for (const pos of positions) {
         const notes = measure.voices.flatMap(v => v.filter(b => b.start === pos).flatMap(b => b.notes));
-        const width = Math.max(2, ...notes.map(n => String(n.fret).length + 1));
+        const labels = measure.voices.map(v => {
+          const beat = v.find(b => b.start === pos);
+          return beat ? `${beat.notes.length ? '' : 'r'}${beat.rhythm || Number((beat.duration / 4).toFixed(4))}` : '';
+        });
+        const width = Math.max(2, ...labels.map(s => s.length + 1), ...notes.map(n => noteText(n).length + 1));
         for (let i = 0; i < lines.length; i++) {
-          const note = notes.find(n => n.string === i);
-          lines[i] += (note ? String(note.fret) : '').padEnd(width, '-');
+          const text = i < voices ? labels[i] || '' : noteText(notes.find(n => n.string === i - voices));
+          lines[i] += text.padEnd(width, '-');
         }
       }
       return lines.map(line => line || '--');

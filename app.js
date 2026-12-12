@@ -58,6 +58,7 @@ $('bpm-down').onclick = () => setBpm(met.bpm - 1);
 $('bpm-up').onclick = () => setBpm(met.bpm + 1);
 $('sig').onchange = e => { met.beats = +e.target.value; renderBeats(); };
 $('countin').onchange = e => { met.countIn = e.target.checked; };
+$('click').onchange = e => { player.click = e.target.checked; };
 met.onBeat = ({ beat, countIn }) => {
   [...$('beats').children].forEach((el, i) => el.classList.toggle('on', i === beat));
   if (countIn || beat !== 0) return;
@@ -111,7 +112,8 @@ function render(text) {
   const rows = layoutRows(parsed, charsPerRow());
   el.innerHTML = rows.map(row => {
     if (row.text !== undefined) return `<pre class="tabrow text">${esc(row.text)}</pre>`;
-    const names = row.names.map(n => esc(n.padEnd(1)) + '|').join('\n');
+    const nameWidth = Math.max(...row.names.map(n => n.length));
+    const names = row.names.map(n => esc(n.padEnd(nameWidth)) + '|').join('\n');
     const ms = row.measures.map(m =>
       `<span class="m" data-i="${m.index}">${row.names.map((_, s) => esc((m.lines[s] || '').padEnd(m.width - 1, '-')) + '|').join('\n')}</span>`).join('');
     return `<div class="tabrow"><span class="nm">${names}</span>${ms}</div>`;
@@ -237,6 +239,7 @@ function loadNew(text) {
   stopPlay();
   currentId = null;
   currentScore = null;
+  $('score-click').hidden = true;
   $('sig').disabled = false;
   met.beats = +$('sig').value;
   renderBeats();
@@ -247,6 +250,7 @@ function loadScore(score) {
   stopPlay();
   currentId = null;
   currentScore = score;
+  $('score-click').hidden = false;
   $('sig').disabled = true;
   met.beats = score.measures[0].signature[0];
   setBpm(score.tempos.find(t => t.measure === 0 && t.position === 0)?.bpm || 90);
@@ -259,6 +263,7 @@ function openTab(tab) {
   currentId = tab.id;
   localStorage.setItem('tt.last', tab.id);
   currentScore = tab.score || null;
+  $('score-click').hidden = !currentScore;
   $('sig').disabled = !!currentScore;
   met.beats = currentScore ? currentScore.measures[0].signature[0] : +$('sig').value;
   if (currentScore) setBpm(currentScore.tempos.find(t => t.measure === 0 && t.position === 0)?.bpm || 90);

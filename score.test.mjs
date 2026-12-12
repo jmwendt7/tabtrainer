@@ -22,7 +22,7 @@ const score = importSongsterr(meta, track, revision);
 assert.deepEqual(score.measures.map(m => m.length), [4, 3]);
 assert.equal(score.measures[1].voices[1][0].duration, 2 / 3);
 assert.match(score.warnings.join(' '), /Repeats/);
-assert.deepEqual(scoreLayout(score).blocks[1].measures[0], ['3-3-', '0---']);
+assert.deepEqual(scoreLayout(score).blocks[1].measures[0], ['1/4-3/4-', '--------', '3---3~--', '0-------']);
 const plan = scoreEvents(score, 0, 1);
 const notes = plan.events.filter(e => e.kind === 'note');
 assert.deepEqual(notes.map(({ pos, end, midi }) => ({ pos, end, midi })), [
@@ -41,12 +41,47 @@ const fallback = importSongsterr(meta, track, { ...revision, automations: undefi
 assert.equal(fallback.measures[0].voices[0][0].duration, 0.75);
 assert.match(fallback.warnings.join(' '), /90 BPM/);
 
+const techniques = importSongsterr(meta, track, {
+  tuning: [64],
+  automations: { tempo: [{ measure: 0, position: 0, bpm: 120 }] },
+  measures: [
+    { signature: [4, 4], voices: [{ beats: [
+      { duration: [1, 4], notes: [{ string: 0, fret: 5, hp: true }] },
+      { duration: [1, 4], notes: [{ string: 0, fret: 7, slide: 'legato' }] },
+      { duration: [1, 4], notes: [{ string: 0, fret: 9, bend: { points: [
+        { position: 0, tone: 0 }, { position: 30, tone: 100 }, { position: 60, tone: 0 }
+      ] } }] },
+      { duration: [1, 4], notes: [{ string: 0, fret: 8, slide: 'shift' }] }
+    ] }] },
+    { voices: [{ beats: [
+      { duration: [1, 4], notes: [{ string: 0, fret: 3 }] },
+      { duration: [3, 4], rest: true }
+    ] }] }
+  ]
+});
+const techniqueBars = scoreLayout(techniques).blocks[1].measures;
+assert.match(techniqueBars[0][1], /5h.*7\/.*9b1.*8\\/);
+assert.match(techniqueBars[1][0], /r3\/4/);
+const techniqueNotes = scoreEvents(techniques, 0, 1).events.filter(e => e.kind === 'note');
+assert.equal(techniqueNotes.length, 3);
+assert.deepEqual(techniqueNotes[0].segments.map(s => s.midi), [69, 71, 73]);
+assert.equal(techniqueNotes[0].end, 3);
+assert.equal(techniqueNotes[1].segments[0].slideTarget, 67);
+assert.equal(scoreEvents(techniques, 1, 1).events.filter(e => e.kind === 'note').length, 1);
+const invalidBend = importSongsterr(meta, track, {
+  tuning: [64], measures: [{ voices: [{ beats: [
+    { duration: [1, 4], notes: [{ string: 0, fret: 0, bend: { points: [{ position: 90, tone: 100 }] } }] }
+  ] }] }]
+});
+assert.match(invalidBend.warnings.join(' '), /invalid or missing points/);
+
 const started = [], stopped = [];
+const pitches = [];
 const ctx = {
   currentTime: 0,
   destination: {},
   createOscillator() {
-    return { frequency: {}, connect() { return this; }, start(t) { started.push(t); }, stop(t) { stopped.push(t); } };
+    return { frequency: { setValueAtTime(f, t) { pitches.push({ f, t, ramp: false }); }, exponentialRampToValueAtTime(f, t) { pitches.push({ f, t, ramp: true }); } }, connect() { return this; }, start(t) { started.push(t); }, stop(t) { stopped.push(t); } };
   },
   createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() { return this; } }; }
 };
@@ -61,4 +96,17 @@ assert.ok(started.length > 3);
 player.stop();
 assert.equal(player.running, false);
 assert.ok(stopped.some(t => t === undefined));
+started.length = 0;
+pitches.length = 0;
+ctx.currentTime = 0;
+player.click = false;
+player.start(techniques, 0, 1, false);
+assert.equal(started.length, 1);
+assert.ok(pitches.some(p => !p.ramp && Math.abs(p.f - 493.8833) < 0.01 && Math.abs(p.t - 0.58) < 1e-8));
+assert.ok(pitches.some(p => p.ramp && Math.abs(p.f - 554.3653) < 0.01 && Math.abs(p.t - 1.08) < 1e-8));
+assert.ok(pitches.some(p => p.ramp && Math.abs(p.f - 587.3295) < 0.01 && Math.abs(p.t - 1.33) < 1e-8));
+ctx.currentTime = 1.5;
+player.schedule();
+assert.ok(started.some(t => Math.abs(t - 1.58) < 1e-8));
+player.stop();
 console.log('score ok');

@@ -66,6 +66,7 @@ export class ScorePlayer {
     this.nodes = new Set();
     this.queue = [];
     this.click = true;
+    this.recordDestination = null;
   }
 
   start(score, first, last, loop) {
@@ -108,6 +109,7 @@ export class ScorePlayer {
     gain.gain.setValueAtTime(volume, time);
     gain.gain.exponentialRampToValueAtTime(0.001, time + Math.max(0.03, duration));
     oscillator.connect(gain).connect(ctx.destination);
+    if (this.recordDestination) gain.connect(this.recordDestination);
     this.nodes.add(oscillator);
     oscillator.onended = () => this.nodes.delete(oscillator);
     oscillator.start(time);

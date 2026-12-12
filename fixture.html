@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Synthetic verification data - Tab Trainer</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body { height: auto; overflow: auto; }
+main { max-width: 720px; margin: auto; padding: 16px; }
+a { color: #6af; }
+p, li { line-height: 1.45; }
+label { display: block; margin: 8px 0; }
+input, textarea { font-size: 16px; color: #eee; background: #111; border: 1px solid #666; border-radius: 6px; padding: 8px; }
+input[type=number] { width: 85px; }
+textarea { width: 100%; }
+.beat { border: 1px solid #444; border-radius: 8px; padding: 8px; margin: 10px 0; }
+.beat-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.beat-fields label { margin: 0; }
+.beat-fields select { font-size: 16px; }
+#status { white-space: pre-wrap; color: #fc6; }
+#result { min-height: 200px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<p><a href="./">← Tab Trainer</a></p>
+<h1>Synthetic verification data</h1>
+<p>Build a short original example, not a transcription of a song. The JSON and audio stay on your device; download or copy them and attach them to a message. Do not include credentials, song data, or recordings you cannot share.</p>
+<p>Make one 4/4 bar. Durations must add up to a whole note: for example, four quarter notes or twelve eighth-note triplets. Legato and slides connect to the next note on the same string; a tie continues the preceding note.</p>
+<fieldset id="editor">
+<legend>Example</legend>
+<label>Tempo (quarter notes per minute) <input id="bpm" type="number" min="30" max="240" value="90"></label>
+<div id="beats"></div>
+<button id="add" type="button">Add beat</button>
+<label for="expected">What should happen?</label>
+<textarea id="expected" rows="3" placeholder="Describe the expected rhythm or sound"></textarea>
+<label for="actual">What happens instead?</label>
+<textarea id="actual" rows="3" placeholder="Describe the difference"></textarea>
+</fieldset>
+<div class="actions">
+  <button id="build" type="button">Generate JSON</button>
+  <button id="play-fixture" type="button">Play example</button>
+  <button id="record" type="button">Record app audio</button>
+  <button id="stop-fixture" type="button" disabled>Stop</button>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+<label for="result">Generated JSON</label>
+<textarea id="result" rows="12" readonly></textarea>
+<div class="actions">
+  <button id="copy-fixture" type="button" disabled>Copy JSON</button>
+  <a id="download-fixture" hidden download="tabtrainer-fixture.json">Download JSON</a>
+  <a id="download-audio" hidden>Download app audio</a>
+</div>
+<p>For sound comparisons, separately attach a recording of your own reference at the same tempo. The audio button records only Tab Trainer's synthesizer, not your microphone or another app.</p>
+</main>
+<script type="module" src="fixture.js"></script>
+</body>
+</html>

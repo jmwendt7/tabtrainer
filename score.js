@@ -132,7 +132,7 @@ export function scoreLayout(score) {
     const bend = note.bend ? `b${Math.max(...note.bend.map(p => p.tone)) / 100}` : '';
     return `${note.fret}${note.tie ? '~' : ''}${hp}${slide}${bend}`;
   };
-  return { blocks: [{ type: 'text', lines: [score.title, 'R = duration (whole notes), r = rest', 'h/p = hammer/pull, /\\ = slide, b = bend (semitones), ~ = tie'] }, {
+  return { blocks: [{ type: 'text', lines: [score.title, 'R = duration (whole notes), r = rest', 'h/p = hammer/pull, /\\ = slide, b = bend (whole steps), ~ = tie'] }, {
     type: 'tab', names,
     measures: score.measures.map(measure => {
       const positions = [...new Set(measure.voices.flatMap(v => v.map(b => b.start)))].sort((a, b) => a - b);

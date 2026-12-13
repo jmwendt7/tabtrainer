@@ -16,7 +16,7 @@ export function makeFixture({ bpm, beats, expected, actual }) {
     const note = { string: beat.string, fret: beat.fret };
     if (beat.technique === 'legato') note.hp = true;
     else if (beat.technique === 'slide') note.slide = 'legato';
-    else if (beat.technique === 'bend') note.bend = { points: [{ position: 0, tone: 0 }, { position: 60, tone: 100 }] };
+    else if (beat.technique === 'bend') note.bend = { points: [{ position: 0, tone: 0 }, { position: 60, tone: 50 }] };
     else if (beat.technique === 'tie') note.tie = true;
     else if (beat.technique !== 'none') throw new Error(`Beat ${i + 1} has an invalid technique.`);
     return { duration, notes: [note] };

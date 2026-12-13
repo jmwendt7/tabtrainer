@@ -104,9 +104,41 @@ player.start(techniques, 0, 1, false);
 assert.equal(started.length, 1);
 assert.ok(pitches.some(p => !p.ramp && Math.abs(p.f - 493.8833) < 0.01 && Math.abs(p.t - 0.58) < 1e-8));
 assert.ok(pitches.some(p => p.ramp && Math.abs(p.f - 554.3653) < 0.01 && Math.abs(p.t - 1.08) < 1e-8));
-assert.ok(pitches.some(p => p.ramp && Math.abs(p.f - 587.3295) < 0.01 && Math.abs(p.t - 1.33) < 1e-8));
+assert.ok(pitches.some(p => p.ramp && Math.abs(p.f - 622.2540) < 0.01 && Math.abs(p.t - 1.33) < 1e-8));
 ctx.currentTime = 1.5;
 player.schedule();
 assert.ok(started.some(t => Math.abs(t - 1.58) < 1e-8));
 player.stop();
+
+for (const [tone, steps] of [[50, 1], [100, 2]]) {
+  const bendScore = importSongsterr(meta, track, {
+    tuning: [69],
+    automations: { tempo: [{ measure: 0, position: 0, bpm: 120 }] },
+    measures: [
+      { signature: [4, 4], voices: [{ beats: [
+        { duration: [1, 2], notes: [{ string: 0, fret: 0 }] },
+        { duration: [1, 2], notes: [{ string: 0, fret: 0, tie: true, bend: { points: [
+          { position: 0, tone: 0 }, { position: 30, tone }, { position: 60, tone: 0 }
+        ] } }] }
+      ] }] },
+      { voices: [{ beats: [
+        { duration: [1, 4], notes: [{ string: 0, fret: 0, tie: true }] },
+        { duration: [3, 4], rest: true }
+      ] }] }
+    ]
+  });
+  assert.match(scoreLayout(bendScore).blocks[1].measures[0][1], new RegExp(`b${tone / 100}`));
+  const event = scoreEvents(bendScore, 0, 1).events.find(e => e.kind === 'note');
+  assert.equal(event.end, 5);
+  assert.deepEqual(event.segments.map(s => [s.pos, s.end]), [[0, 2], [2, 4], [4, 5]]);
+  started.length = 0;
+  pitches.length = 0;
+  ctx.currentTime = 0;
+  player.start(bendScore, 0, 1, false);
+  assert.equal(started.length, 1);
+  assert.ok(pitches.some(p => p.ramp && Math.abs(p.f - 440 * 2 ** (steps / 12)) < 1e-8 && Math.abs(p.t - 1.58) < 1e-8));
+  assert.ok(pitches.some(p => p.ramp && Math.abs(p.f - 440) < 1e-8 && Math.abs(p.t - 2.08) < 1e-8));
+  assert.ok(!pitches.some(p => !p.ramp && Math.abs(p.t - 2.08) < 1e-8));
+  player.stop();
+}
 console.log('score ok');

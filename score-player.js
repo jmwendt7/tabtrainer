@@ -25,7 +25,8 @@ export function scoreEvents(score, first, last) {
         const last = previous?.segments[previous.segments.length - 1];
         if (contiguous && note.tie && last.midi === note.midi) {
           previous.end = Math.min(end, pos + beat.duration);
-          last.end = previous.end;
+          if (note.bend || last.bend) previous.segments.push({ pos, end: previous.end, ...note });
+          else last.end = previous.end;
         } else if (contiguous && (last.hp || last.slide === 'legato')) {
           const segment = { pos, end: Math.min(end, pos + beat.duration), ...note };
           previous.end = segment.end;
@@ -139,12 +140,12 @@ export class ScorePlayer {
             const start = Math.max(previous.pos, segment.pos - Math.min(0.25, (previous.end - previous.pos) / 2));
             pitchPoints.push({ time: at(start), frequency: frequency(previous.midi), ramp: false });
             pitchPoints.push({ time: at(segment.pos), frequency: frequency(segment.midi), ramp: true });
-          } else if (i) {
+          } else if (i && !segment.tie) {
             pitchPoints.push({ time: at(segment.pos), frequency: frequency(segment.midi), ramp: false });
           }
           for (const point of segment.bend || []) {
             const pos = segment.pos + (segment.end - segment.pos) * point.position / 60;
-            pitchPoints.push({ time: at(pos), frequency: frequency(segment.midi + point.tone / 100), ramp: point.position > 0 });
+            pitchPoints.push({ time: at(pos), frequency: frequency(segment.midi + point.tone / 50), ramp: point.position > 0 });
           }
           if (segment.slideTarget != null) {
             const start = Math.max(segment.pos, segment.end - Math.min(0.25, (segment.end - segment.pos) / 2));

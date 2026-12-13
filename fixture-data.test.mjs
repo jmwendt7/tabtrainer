@@ -14,13 +14,13 @@ const fixture = make(beats);
 assert.deepEqual(fixture.description, { expected: 'smooth slide', actual: 'clicks' });
 assert.deepEqual(fixture.revision.measures[0].voices[0].beats[0].notes[0], { string: 0, fret: 5, slide: 'legato' });
 assert.deepEqual(fixture.revision.measures[0].voices[0].beats[1].notes[0].bend.points, [
-  { position: 0, tone: 0 }, { position: 60, tone: 100 }
+  { position: 0, tone: 0 }, { position: 60, tone: 50 }
 ]);
 assert.equal(fixture.revision.measures[0].voices[0].beats[3].rest, true);
 const score = importSongsterr(fixture.meta, fixture.track, fixture.revision);
 const events = scoreEvents(score, 0, 0).events.filter(e => e.kind === 'note');
 assert.equal(events.length, 1);
-assert.deepEqual(events[0].segments.map(s => s.midi), [69, 71]);
+assert.deepEqual(events[0].segments.map(s => s.midi), [69, 71, 71]);
 assert.equal(events[0].end, 3);
 assert.throws(() => make(beats.slice(0, 3)), /add up/);
 assert.throws(() => make([{ ...beats[0], string: 1 }, ...beats.slice(1)]), /same string/);

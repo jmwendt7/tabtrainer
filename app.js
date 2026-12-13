@@ -1,6 +1,6 @@
 import { Metronome } from './metronome.js';
 import { parseTab, layoutRows } from './parser.js';
-import { importSongsterr, scoreLayout } from './score.js';
+import { importSongsterr, scoreCards } from './score.js';
 import { ScorePlayer } from './score-player.js';
 import * as store from './store.js';
 
@@ -9,6 +9,8 @@ const met = new Metronome();
 const player = new ScorePlayer(met);
 let currentText = '';
 let currentScore = null;
+let scoreView = localStorage.getItem('tt.scoreView') || 'grid';
+if (!['grid', 'beats', 'text'].includes(scoreView)) scoreView = 'grid';
 let currentId = null;
 // Per-tab practice state, persisted with the tab: selected bars, named sections, loop flag.
 let st = { sel: null, sections: [], loop: false, activeSection: null };
@@ -101,16 +103,93 @@ function charsPerRow() {
   return Math.max(10, Math.floor(($('tab').clientWidth - 12) / cw));
 }
 
+function scoreHeader(score) {
+  return `<header class="score-header"><h1>${esc(score.title)}</h1>
+    <p>Tap two bars to select a section</p>
+    <div class="view-picker" role="group" aria-label="Score view">
+      ${[['grid', 'String grid'], ['beats', 'Beat cards'], ['text', 'Text tab']].map(([value, label]) =>
+        `<button type="button" data-view="${value}" aria-pressed="${scoreView === value}">${label}</button>`).join('')}
+    </div>
+    <details class="score-help"><summary>Notation guide</summary>
+      <p>Rhythm is a fraction of a whole note; R means rest. h/p = hammer-on/pull-off, / or \\ = slide, b = bend in whole steps (0.5 is a half step), ~ = tie.</p>
+    </details></header>`;
+}
+
+function rhythmLabel(rhythm) {
+  return rhythm ? `${rhythm.rest ? 'R ' : ''}${esc(rhythm.value)}` : '';
+}
+
+function noteMarkup(notes) {
+  return notes.map(note => `<span class="score-note"><span class="score-fret">${note.fret}</span>${note.technique ? `<span class="score-tech">${esc(note.technique)}</span>` : ''}</span>`).join('<span class="note-separator">/</span>');
+}
+
+function renderScore(score) {
+  const cards = scoreCards(score);
+  const body = cards.map(card => {
+    const rhythmRows = Array.from({ length: card.voices }, (_, voice) =>
+      `<div class="score-lane rhythm-lane"><span class="lane-name">${card.voices > 1 ? `R${voice + 1}` : 'R'}</span>${card.columns.map(col =>
+        `<span class="score-cell rhythm-cell">${rhythmLabel(col.rhythms[voice])}</span>`).join('')}</div>`).join('');
+    const strings = card.strings.map((name, string) =>
+      `<div class="score-lane string-lane"><span class="lane-name">${esc(name)}</span>${card.columns.map(col =>
+        `<span class="score-cell string-cell">${noteMarkup(col.notes[string])}</span>`).join('')}</div>`).join('');
+    const beats = card.columns.map(col => {
+      const rhythms = col.rhythms.map((r, i) => r ? `${card.voices > 1 ? `V${i + 1} ` : ''}${rhythmLabel(r)}` : '').filter(Boolean);
+      const notes = col.notes.map((notes, i) => notes.length
+        ? `<div class="beat-note"><span class="beat-string">${esc(card.strings[i])}</span>${noteMarkup(notes)}</div>` : '').join('');
+      return `<div class="beat-card"><span class="beat-rhythm">${rhythms.join(' · ') || '—'}</span><div class="beat-notes">${notes || '<span class="beat-rest">Rest</span>'}</div></div>`;
+    }).join('');
+    const content = !card.columns.length
+      ? '<div class="empty-bar">Full-bar rest</div>'
+      : scoreView === 'grid'
+      ? `<div class="score-scroll"><div class="score-grid" style="--cols:${Math.max(1, card.columns.length)}">${rhythmRows}${strings}</div></div>`
+      : `<div class="score-scroll"><div class="beat-list">${beats}</div></div>`;
+    return `<section class="score-measure m" data-i="${card.index}" tabindex="0" role="button" aria-label="Select bar ${card.index + 1}">
+      <div class="measure-heading"><span>Bar ${card.index + 1}</span><span class="measure-hint"></span></div>${content}</section>`;
+  }).join('');
+  return scoreHeader(score) + `<div class="score-measures">${body}</div>`;
+}
+
+function textScore(score) {
+  const cards = scoreCards(score);
+  const voices = Math.max(1, ...cards.map(card => card.voices));
+  const names = [...Array.from({ length: voices }, (_, i) => `R${i + 1}`), ...(cards[0]?.strings || [])];
+  const measures = cards.map(card => {
+    const lines = names.map(() => '');
+    for (const column of card.columns) {
+      const labels = [
+        ...Array.from({ length: voices }, (_, i) => column.rhythms[i] ? `${column.rhythms[i].rest ? 'r' : ''}${column.rhythms[i].value}` : ''),
+        ...column.notes.map(notes => notes.map(note => `${note.fret}${note.technique}`).join('/'))
+      ];
+      const width = Math.max(2, ...labels.map(s => s.length + 1));
+      labels.forEach((label, i) => { lines[i] += label.padEnd(width, '-'); });
+    }
+    return lines.map(line => line || '--');
+  });
+  return { blocks: [{ type: 'tab', names, measures }] };
+}
+
 function render(text) {
   currentText = text;
   const el = $('tab');
-  const parsed = currentScore ? scoreLayout(currentScore) : parseTab(text);
+  if (currentScore && scoreView !== 'text') {
+    el.innerHTML = renderScore(currentScore);
+    el.querySelectorAll('.score-measure').forEach(measure => {
+      const scroller = measure.querySelector('.score-scroll');
+      if (scroller && scroller.scrollWidth > scroller.clientWidth + 1) {
+        measure.querySelector('.measure-hint').textContent = 'Swipe to see notes →';
+      }
+    });
+    paintSel();
+    paintPh();
+    return;
+  }
+  const parsed = currentScore ? textScore(currentScore) : parseTab(text);
   if (!parsed) {
     el.innerHTML = `<p class="warn">Couldn't recognise a tab. Showing raw text.</p><pre class="raw">${esc(text)}</pre>`;
     return;
   }
   const rows = layoutRows(parsed, charsPerRow());
-  el.innerHTML = rows.map(row => {
+  el.innerHTML = (currentScore ? scoreHeader(currentScore) : '') + rows.map(row => {
     if (row.text !== undefined) return `<pre class="tabrow text">${esc(row.text)}</pre>`;
     const nameWidth = Math.max(...row.names.map(n => n.length));
     const names = row.names.map(n => esc(n.padEnd(nameWidth)) + '|').join('\n');
@@ -188,6 +267,13 @@ function resetState(saved) {
   picking = false;
 }
 $('tab').addEventListener('click', e => {
+  const view = e.target.closest('[data-view]');
+  if (view) {
+    scoreView = view.dataset.view;
+    localStorage.setItem('tt.scoreView', scoreView);
+    render(currentText);
+    return;
+  }
   const m = e.target.closest('.m');
   if (!m) return;
   if (player.running) stopPlay();
@@ -202,6 +288,12 @@ $('tab').addEventListener('click', e => {
   st.activeSection = null;
   persist();
   paintSel();
+});
+$('tab').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.score-measure')) {
+    e.preventDefault();
+    e.target.click();
+  }
 });
 $('sec-clear').onclick = () => { if (player.running) stopPlay(); st.sel = null; picking = false; st.activeSection = null; persist(); paintSel(); };
 $('loop').onclick = () => { if (player.running) stopPlay(); st.loop = !st.loop; persist(); paintSel(); };

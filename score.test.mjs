@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { importSongsterr, scoreLayout } from './score.js';
+import { importSongsterr, scoreCards } from './score.js';
 import { scoreEvents, secondsBetween, ScorePlayer } from './score-player.js';
 
 const meta = { songId: 1, revisionId: 2, artist: 'Example', title: 'Practice' };
@@ -22,7 +22,16 @@ const score = importSongsterr(meta, track, revision);
 assert.deepEqual(score.measures.map(m => m.length), [4, 3]);
 assert.equal(score.measures[1].voices[1][0].duration, 2 / 3);
 assert.match(score.warnings.join(' '), /Repeats/);
-assert.deepEqual(scoreLayout(score).blocks[1].measures[0], ['1/4-3/4-', '--------', '3---3~--', '0-------']);
+assert.deepEqual(scoreCards(score)[0].columns.map(c => c.rhythms[0].value), ['1/4', '3/4']);
+assert.deepEqual(scoreCards(score)[0].columns[0].notes.map(n => n.map(x => x.fret)), [[3], [0]]);
+const overlapping = importSongsterr(meta, track, {
+  tuning: [64], measures: [{ voices: [
+    { beats: [{ duration: [1, 4], notes: [{ string: 0, fret: 3 }] }] },
+    { beats: [{ duration: [1, 4], notes: [{ string: 0, fret: 5 }] }] }
+  ] }]
+});
+assert.deepEqual(scoreCards(overlapping)[0].columns[0].notes[0].map(n => n.fret), [3, 5]);
+assert.equal(scoreCards(overlapping)[0].columns[0].rhythms.length, 2);
 const plan = scoreEvents(score, 0, 1);
 const notes = plan.events.filter(e => e.kind === 'note');
 assert.deepEqual(notes.map(({ pos, end, midi }) => ({ pos, end, midi })), [
@@ -59,9 +68,9 @@ const techniques = importSongsterr(meta, track, {
     ] }] }
   ]
 });
-const techniqueBars = scoreLayout(techniques).blocks[1].measures;
-assert.match(techniqueBars[0][1], /5h.*7\/.*9b1.*8\\/);
-assert.match(techniqueBars[1][0], /r3\/4/);
+const techniqueBars = scoreCards(techniques);
+assert.deepEqual(techniqueBars[0].columns.map(c => c.notes[0][0].technique), ['h', '/', 'b1', '\\']);
+assert.deepEqual(techniqueBars[1].columns[1].rhythms[0], { value: '3/4', rest: true });
 const techniqueNotes = scoreEvents(techniques, 0, 1).events.filter(e => e.kind === 'note');
 assert.equal(techniqueNotes.length, 3);
 assert.deepEqual(techniqueNotes[0].segments.map(s => s.midi), [69, 71, 73]);
@@ -127,7 +136,7 @@ for (const [tone, steps] of [[50, 1], [100, 2]]) {
       ] }] }
     ]
   });
-  assert.match(scoreLayout(bendScore).blocks[1].measures[0][1], new RegExp(`b${tone / 100}`));
+  assert.equal(scoreCards(bendScore)[0].columns[1].notes[0][0].technique, `~b${tone / 100}`);
   const event = scoreEvents(bendScore, 0, 1).events.find(e => e.kind === 'note');
   assert.equal(event.end, 5);
   assert.deepEqual(event.segments.map(s => [s.pos, s.end]), [[0, 2], [2, 4], [4, 5]]);

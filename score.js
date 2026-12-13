@@ -107,9 +107,7 @@ export function importSongsterr(meta, track, revision) {
   };
 }
 
-export function scoreLayout(score) {
-  const voices = Math.max(1, ...score.measures.map(m => m.voices.length));
-  const names = [...Array.from({ length: voices }, (_, i) => `R${i + 1}`), ...score.tuning.map(n => pitchNames[n % 12])];
+export function scoreCards(score) {
   const targets = new Map(), previous = new Map();
   let barStart = 0;
   for (const measure of score.measures) {
@@ -123,33 +121,31 @@ export function scoreLayout(score) {
     });
     barStart += measure.length;
   }
-  const noteText = note => {
-    if (!note) return '';
+  const noteLabel = note => {
     const target = targets.get(note);
     const hp = note.hp ? target ? (target.fret > note.fret ? 'h' : target.fret < note.fret ? 'p' : 'l') : 'l' : '';
     const slide = note.slide ? target && ['shift', 'legato'].includes(note.slide)
       ? (target.fret > note.fret ? '/' : target.fret < note.fret ? '\\' : 's') : 's' : '';
     const bend = note.bend ? `b${Math.max(...note.bend.map(p => p.tone)) / 100}` : '';
-    return `${note.fret}${note.tie ? '~' : ''}${hp}${slide}${bend}`;
+    return { fret: note.fret, technique: `${note.tie ? '~' : ''}${hp}${slide}${bend}` };
   };
-  return { blocks: [{ type: 'text', lines: [score.title, 'R = duration (whole notes), r = rest', 'h/p = hammer/pull, /\\ = slide, b = bend (whole steps), ~ = tie'] }, {
-    type: 'tab', names,
-    measures: score.measures.map(measure => {
-      const positions = [...new Set(measure.voices.flatMap(v => v.map(b => b.start)))].sort((a, b) => a - b);
-      const lines = names.map(() => '');
-      for (const pos of positions) {
-        const notes = measure.voices.flatMap(v => v.filter(b => b.start === pos).flatMap(b => b.notes));
-        const labels = measure.voices.map(v => {
-          const beat = v.find(b => b.start === pos);
-          return beat ? `${beat.notes.length ? '' : 'r'}${beat.rhythm || Number((beat.duration / 4).toFixed(4))}` : '';
-        });
-        const width = Math.max(2, ...labels.map(s => s.length + 1), ...notes.map(n => noteText(n).length + 1));
-        for (let i = 0; i < lines.length; i++) {
-          const text = i < voices ? labels[i] || '' : noteText(notes.find(n => n.string === i - voices));
-          lines[i] += text.padEnd(width, '-');
-        }
-      }
-      return lines.map(line => line || '--');
-    })
-  }] };
+  return score.measures.map((measure, index) => {
+    const positions = [...new Set(measure.voices.flatMap(v => v.map(b => b.start)))].sort((a, b) => a - b);
+    return {
+      index,
+      strings: score.tuning.map(n => pitchNames[n % 12]),
+      voices: measure.voices.length,
+      columns: positions.map(pos => {
+        const beats = measure.voices.map(v => v.find(b => b.start === pos));
+        return {
+          rhythms: beats.map(beat => beat ? {
+            value: beat.rhythm || String(Number((beat.duration / 4).toFixed(4))),
+            rest: !beat.notes.length
+          } : null),
+          notes: score.tuning.map((_, string) => beats.flatMap(beat =>
+            (beat?.notes || []).filter(note => note.string === string).map(noteLabel)))
+        };
+      })
+    };
+  });
 }

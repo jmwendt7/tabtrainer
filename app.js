@@ -9,8 +9,8 @@ const met = new Metronome();
 const player = new ScorePlayer(met);
 let currentText = '';
 let currentScore = null;
-let scoreView = localStorage.getItem('tt.scoreView') || 'grid';
-if (!['grid', 'beats', 'text'].includes(scoreView)) scoreView = 'grid';
+let scoreView = localStorage.getItem('tt.scoreView') || 'text';
+if (!['grid', 'beats', 'text'].includes(scoreView)) scoreView = 'text';
 let currentId = null;
 // Per-tab practice state, persisted with the tab: selected bars, named sections, loop flag.
 let st = { sel: null, sections: [], loop: false, activeSection: null };

@@ -33,6 +33,13 @@ const overlapping = importSongsterr(meta, track, {
 assert.deepEqual(scoreCards(overlapping)[0].columns[0].notes[0].map(n => n.fret), [3, 5]);
 assert.equal(scoreCards(overlapping)[0].columns[0].rhythms.length, 2);
 const plan = scoreEvents(score, 0, 1);
+assert.deepEqual(plan.events.filter(e => e.kind === 'position').map(({ bar, column, pos }) => [bar, column, pos]), [
+  [0, 0, 0], [0, 1, 1], [1, 0, 4], [1, 1, 4 + 2 / 3], [1, 2, 5]
+]);
+assert.deepEqual(scoreEvents(score, 1, 1).events.filter(e => e.kind === 'position').map(e => e.column), [0, 1, 2]);
+const emptyBar = { ...score, measures: [{ ...score.measures[0], voices: [] }], tempos: [] };
+assert.deepEqual(scoreEvents(emptyBar, 0, 0).events.filter(e => e.kind === 'position')
+  .map(({ bar, column, pos }) => [bar, column, pos]), [[0, null, 0]]);
 const notes = plan.events.filter(e => e.kind === 'note');
 assert.deepEqual(notes.map(({ pos, end, midi }) => ({ pos, end, midi })), [
   { pos: 0, end: 4, midi: 67 }, { pos: 0, end: 1, midi: 59 },
@@ -78,6 +85,7 @@ const techniqueNotes = scoreEvents(techniques, 0, 1).events.filter(e => e.kind =
 assert.equal(techniqueNotes.length, 3);
 assert.deepEqual(techniqueNotes[0].segments.map(s => s.midi), [69, 71, 73]);
 assert.equal(techniqueNotes[0].end, 3);
+assert.deepEqual(scoreEvents(techniques, 0, 0).events.filter(e => e.kind === 'position').map(e => e.pos), [0, 1, 2, 3]);
 assert.equal(techniqueNotes[1].segments[0].slideTarget, 67);
 assert.equal(scoreEvents(techniques, 1, 1).events.filter(e => e.kind === 'note').length, 1);
 const invalidBend = importSongsterr(meta, track, {
@@ -175,5 +183,35 @@ assert.ok(pitches.some(p => Math.abs(p.f - 440 * 2 ** ((61 - 69) / 12)) < 1e-8 &
 ctx.currentTime = 8.01;
 player.schedule();
 assert.ok(pitches.some(p => Math.abs(p.f - 440 * 2 ** ((61 - 69) / 12)) < 1e-8 && Math.abs(p.t - 8.08) < 1e-8));
+player.stop();
+
+// Position callbacks follow audio time through count-in, tempo changes, and loop boundaries.
+ctx.currentTime = 0;
+met.countIn = true;
+player.speedRatio = 0.5;
+const positions = [];
+player.onPosition = event => positions.push([event.bar, event.column, event.time]);
+player.start(score, 1, 1, true);
+ctx.currentTime = 3.07;
+player.schedule();
+player.frame(player.generation);
+assert.deepEqual(positions, []);
+ctx.currentTime = 3.08;
+player.frame(player.generation);
+assert.deepEqual(positions, [[1, 0, 3.08]]);
+ctx.currentTime = 3.75;
+player.schedule();
+player.frame(player.generation);
+assert.equal(positions[1][1], 1);
+assert.ok(Math.abs(positions[1][2] - (3.08 + 2 / 3)) < 1e-8);
+ctx.currentTime = 4.08;
+player.schedule();
+player.frame(player.generation);
+assert.equal(positions[2][1], 2);
+ctx.currentTime = 8.08;
+player.schedule();
+player.frame(player.generation);
+assert.deepEqual(positions.map(p => p[1]), [0, 1, 2, 0]);
+assert.ok(Math.abs(positions[3][2] - 8.08) < 1e-8);
 player.stop();
 console.log('score ok');

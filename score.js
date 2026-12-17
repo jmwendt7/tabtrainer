@@ -107,6 +107,10 @@ export function importSongsterr(meta, track, revision) {
   };
 }
 
+export function scorePositions(measure) {
+  return [...new Set(measure.voices.flatMap(voice => voice.map(beat => beat.start)))].sort((a, b) => a - b);
+}
+
 export function scoreCards(score) {
   const targets = new Map(), previous = new Map();
   let barStart = 0;
@@ -130,7 +134,7 @@ export function scoreCards(score) {
     return { fret: note.fret, technique: `${note.tie ? '~' : ''}${hp}${slide}${bend}` };
   };
   return score.measures.map((measure, index) => {
-    const positions = [...new Set(measure.voices.flatMap(v => v.map(b => b.start)))].sort((a, b) => a - b);
+    const positions = scorePositions(measure);
     return {
       index,
       strings: score.tuning.map(n => pitchNames[n % 12]),

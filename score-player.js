@@ -1,3 +1,5 @@
+import { scorePositions } from './score.js';
+
 function offsets(score) {
   const result = [0];
   for (const bar of score.measures) result.push(result[result.length - 1] + bar.length);
@@ -13,6 +15,9 @@ export function scoreEvents(score, first, last) {
   const active = new Map();
   for (let bar = first; bar <= last; bar++) {
     const measure = score.measures[bar];
+    const positions = scorePositions(measure);
+    if (!positions.length) events.push({ pos: starts[bar], kind: 'position', bar, column: null });
+    positions.forEach((position, column) => events.push({ pos: starts[bar] + position, kind: 'position', bar, column }));
     for (let beat = 0; beat < measure.signature[0]; beat++) {
       events.push({ pos: starts[bar] + beat * 4 / measure.signature[1], kind: 'beat', bar, beat });
     }
@@ -63,6 +68,7 @@ export class ScorePlayer {
     this.met = metronome;
     this.running = false;
     this.onBeat = null;
+    this.onPosition = null;
     this.onEnd = null;
     this.nodes = new Set();
     this.queue = [];
@@ -158,6 +164,8 @@ export class ScorePlayer {
       } else if (event.kind === 'beat') {
         if (this.click) this.tone(this.next, 0.05, event.beat === 0 ? 1500 : 1000, 0.06);
         this.queue.push({ ...event, time: this.next });
+      } else if (event.kind === 'position') {
+        this.queue.push({ ...event, time: this.next });
       }
       if (event.kind === 'end') {
         if (!this.loop) {
@@ -178,7 +186,9 @@ export class ScorePlayer {
     while (this.queue.length && this.queue[0].time <= this.met.ctx.currentTime) {
       const event = this.queue.shift();
       if (event.kind === 'end') { this.stop(); if (this.onEnd) this.onEnd(); return; }
-      if (this.onBeat) this.onBeat(event);
+      if (event.kind === 'position') {
+        if (this.onPosition) this.onPosition(event);
+      } else if (this.onBeat) this.onBeat(event);
     }
     requestAnimationFrame(() => this.frame(generation));
   }

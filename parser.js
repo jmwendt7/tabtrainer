@@ -117,16 +117,23 @@ export function layoutRows(parsed, maxChars) {
   for (const sys of parsed.blocks) {
     if (sys.type === 'text') { rows.push({ text: sys.lines.join('\n') }); continue; }
     let row = null;
-    for (const whole of sys.measures) {
+    for (const [measureNumber, whole] of sys.measures.entries()) {
       const index = measureIndex++; // logical measure; chunks of an over-wide one share it
+      let offset = 0;
       for (const m of chunkMeasure(whole, maxChars - 3)) {
         const w = Math.max(...m.map(s => s.length)) + 1;
         if (!row || row.width + w > maxChars) {
           row = { names: sys.names, measures: [], width: 2 };
           rows.push(row);
         }
-        row.measures.push({ index, lines: m, width: w });
+        const measure = { index, lines: m, width: w };
+        if (sys.positions) {
+          measure.positions = sys.positions[measureNumber].filter(p => p.offset >= offset && p.offset < offset + w - 1)
+            .map(p => ({ column: p.column, offset: p.offset - offset }));
+        }
+        row.measures.push(measure);
         row.width += w;
+        offset += w - 1;
       }
     }
   }

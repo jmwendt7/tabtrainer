@@ -48,17 +48,37 @@ function setTempoMode(isScore) {
 }
 $('tempo').oninput = e => currentScore ? setScoreSpeed(+e.target.value) : setBpm(+e.target.value);
 let ph = null; // bar the playhead is on
+let phColumn = null;
+let visibleMeasure = null;
 function paintPh() {
   document.querySelectorAll('#tab .m.ph').forEach(el => el.classList.remove('ph'));
-  if (ph === null) return;
+  document.querySelectorAll('#tab .playing-column').forEach(el => el.classList.remove('playing-column'));
+  if (ph === null) { visibleMeasure = null; return; }
   const els = document.querySelectorAll(`#tab .m[data-i="${ph}"]`);
   els.forEach(el => el.classList.add('ph'));
-  if (els[0]) els[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+  let cursor = null;
+  if (currentScore && phColumn !== null) {
+    const active = document.querySelectorAll(`#tab .m[data-i="${ph}"] [data-column="${phColumn}"]`);
+    active.forEach(el => el.classList.add('playing-column'));
+    cursor = active[0];
+  }
+  const measure = cursor?.closest('.m') || els[0];
+  if (measure && measure !== visibleMeasure) {
+    visibleMeasure = measure;
+    measure.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+  }
+  const scroller = cursor?.closest('.score-scroll, .tabrow');
+  if (scroller) {
+    const bounds = scroller.getBoundingClientRect(), pos = cursor.getBoundingClientRect();
+    if (pos.left < bounds.left + 35) scroller.scrollLeft += pos.left - bounds.left - 35;
+    else if (pos.right > bounds.right - 10) scroller.scrollLeft += pos.right - bounds.right + 10;
+  }
 }
 function stopPlay() {
   met.stop();
   player.stop();
   ph = null;
+  phColumn = null;
   paintPh();
   $('play').classList.remove('on');
   $('play').textContent = '▶';
@@ -67,6 +87,7 @@ function stopPlay() {
 $('play').addEventListener('click', () => {
   if (met.running || player.running) return stopPlay();
   ph = null;
+  phColumn = null;
   if (currentScore) {
     const first = st.sel?.a ?? 0;
     const last = st.sel?.b ?? currentScore.measures.length - 1;
@@ -103,9 +124,13 @@ player.onBeat = ({ bar, beat, countIn }) => {
   if (!countIn) {
     const beats = currentScore.measures[bar].signature[0];
     if (met.beats !== beats) { met.beats = beats; renderBeats(); }
-    if (ph !== bar) { ph = bar; paintPh(); }
   }
   [...$('beats').children].forEach((el, i) => el.classList.toggle('on', i === beat));
+};
+player.onPosition = ({ bar, column }) => {
+  ph = bar;
+  phColumn = column;
+  paintPh();
 };
 player.onEnd = stopPlay;
 renderBeats();
@@ -148,16 +173,16 @@ function renderScore(score) {
   const cards = scoreCards(score);
   const body = cards.map(card => {
     const rhythmRows = Array.from({ length: card.voices }, (_, voice) =>
-      `<div class="score-lane rhythm-lane"><span class="lane-name">${card.voices > 1 ? `R${voice + 1}` : 'R'}</span>${card.columns.map(col =>
-        `<span class="score-cell rhythm-cell">${rhythmLabel(col.rhythms[voice])}</span>`).join('')}</div>`).join('');
+      `<div class="score-lane rhythm-lane"><span class="lane-name">${card.voices > 1 ? `R${voice + 1}` : 'R'}</span>${card.columns.map((col, column) =>
+        `<span class="score-cell rhythm-cell" data-column="${column}">${rhythmLabel(col.rhythms[voice])}</span>`).join('')}</div>`).join('');
     const strings = card.strings.map((name, string) =>
-      `<div class="score-lane string-lane"><span class="lane-name">${esc(name)}</span>${card.columns.map(col =>
-        `<span class="score-cell string-cell">${noteMarkup(col.notes[string])}</span>`).join('')}</div>`).join('');
-    const beats = card.columns.map(col => {
+      `<div class="score-lane string-lane"><span class="lane-name">${esc(name)}</span>${card.columns.map((col, column) =>
+        `<span class="score-cell string-cell" data-column="${column}">${noteMarkup(col.notes[string])}</span>`).join('')}</div>`).join('');
+    const beats = card.columns.map((col, column) => {
       const rhythms = col.rhythms.map((r, i) => r ? `${card.voices > 1 ? `V${i + 1} ` : ''}${rhythmLabel(r)}` : '').filter(Boolean);
       const notes = col.notes.map((notes, i) => notes.length
         ? `<div class="beat-note"><span class="beat-string">${esc(card.strings[i])}</span>${noteMarkup(notes)}</div>` : '').join('');
-      return `<div class="beat-card"><span class="beat-rhythm">${rhythms.join(' · ') || '—'}</span><div class="beat-notes">${notes || '<span class="beat-rest">Rest</span>'}</div></div>`;
+      return `<div class="beat-card" data-column="${column}"><span class="beat-rhythm">${rhythms.join(' · ') || '—'}</span><div class="beat-notes">${notes || '<span class="beat-rest">Rest</span>'}</div></div>`;
     }).join('');
     const content = !card.columns.length
       ? '<div class="empty-bar">Full-bar rest</div>'
@@ -174,9 +199,12 @@ function textScore(score) {
   const cards = scoreCards(score);
   const voices = Math.max(1, ...cards.map(card => card.voices));
   const names = [...Array.from({ length: voices }, (_, i) => `R${i + 1}`), ...(cards[0]?.strings || [])];
+  const positions = [];
   const measures = cards.map(card => {
     const lines = names.map(() => '');
-    for (const column of card.columns) {
+    const anchors = [];
+    for (const [index, column] of card.columns.entries()) {
+      anchors.push({ column: index, offset: lines[0].length });
       const labels = [
         ...Array.from({ length: voices }, (_, i) => column.rhythms[i] ? `${column.rhythms[i].rest ? 'r' : ''}${column.rhythms[i].value}` : ''),
         ...column.notes.map(notes => notes.map(note => `${note.fret}${note.technique}`).join('/'))
@@ -184,9 +212,10 @@ function textScore(score) {
       const width = Math.max(2, ...labels.map(s => s.length + 1));
       labels.forEach((label, i) => { lines[i] += label.padEnd(width, '-'); });
     }
+    positions.push(anchors);
     return lines.map(line => line || '--');
   });
-  return { blocks: [{ type: 'tab', names, measures }] };
+  return { blocks: [{ type: 'tab', names, measures, positions }] };
 }
 
 function render(text) {
@@ -215,7 +244,7 @@ function render(text) {
     const nameWidth = Math.max(...row.names.map(n => n.length));
     const names = row.names.map(n => esc(n.padEnd(nameWidth)) + '|').join('\n');
     const ms = row.measures.map(m =>
-      `<span class="m" data-i="${m.index}">${row.names.map((_, s) => esc((m.lines[s] || '').padEnd(m.width - 1, '-')) + '|').join('\n')}</span>`).join('');
+      `<span class="m" data-i="${m.index}">${row.names.map((_, s) => esc((m.lines[s] || '').padEnd(m.width - 1, '-')) + '|').join('\n')}${(m.positions || []).map(p => `<span class="text-playhead" data-column="${p.column}" style="left:${p.offset}ch"></span>`).join('')}</span>`).join('');
     return `<div class="tabrow"><span class="nm">${names}</span>${ms}</div>`;
   }).join('');
   paintSel();

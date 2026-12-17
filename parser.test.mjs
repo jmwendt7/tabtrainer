@@ -93,4 +93,16 @@ assert.deepEqual(idx2, [0, 1, 2, 3]);
 const pm = parseTab(mixed);
 assert.deepEqual(pm.blocks.map(b => b.type), ['text', 'tab', 'text']);
 assert.equal(pm.blocks[1].measures.length, 3);
+const positioned = { blocks: [{ type: 'tab', names: ['R', 'e'], measures: [
+  ['1/4-1/4-1/4-1/4-', '0---1---2---3---']
+], positions: [[0, 4, 8, 12].map((offset, column) => ({ column, offset }))] }] };
+const chunks = layoutRows(positioned, 10).flatMap(row => row.measures);
+assert.ok(chunks.length > 1);
+let offset = 0;
+const recovered = chunks.flatMap(chunk => {
+  const positions = chunk.positions.map(p => ({ column: p.column, offset: offset + p.offset }));
+  offset += chunk.width - 1;
+  return positions;
+});
+assert.deepEqual(recovered, positioned.blocks[0].positions[0]);
 console.log('parser ok');

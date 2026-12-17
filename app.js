@@ -11,6 +11,7 @@ let currentText = '';
 let currentScore = null;
 let scoreView = localStorage.getItem('tt.scoreView') || 'text';
 if (!['grid', 'beats', 'text'].includes(scoreView)) scoreView = 'text';
+let scoreSpeed = Math.max(1, Math.min(100, Math.round(Number(localStorage.getItem('tt.speedPercent')) || 100)));
 let currentId = null;
 // Per-tab practice state, persisted with the tab: selected bars, named sections, loop flag.
 let st = { sel: null, sections: [], loop: false, activeSection: null };
@@ -25,7 +26,27 @@ function setBpm(v) {
   $('bpm').textContent = met.bpm;
   $('tempo').value = met.bpm;
 }
-$('tempo').oninput = e => setBpm(+e.target.value);
+function scoreBaseTempo(score = currentScore) {
+  return score?.tempos.find(t => t.measure === 0 && t.position === 0)?.bpm || 90;
+}
+function setScoreSpeed(value) {
+  scoreSpeed = Math.max(1, Math.min(100, Math.round(value)));
+  localStorage.setItem('tt.speedPercent', scoreSpeed);
+  player.speedRatio = scoreSpeed / 100;
+  met.bpm = scoreBaseTempo() * player.speedRatio;
+  $('bpm').textContent = Number.isInteger(met.bpm) ? String(met.bpm) : met.bpm.toFixed(1);
+  $('tempo').value = scoreSpeed;
+  $('speed-percent').textContent = `${scoreSpeed}%`;
+}
+function setTempoMode(isScore) {
+  $('speed-percent').hidden = !isScore;
+  $('score-speed-label').hidden = !isScore;
+  $('tempo').min = isScore ? '1' : '30';
+  $('tempo').max = isScore ? '100' : '240';
+  $('tempo').step = '1';
+  $('tempo').setAttribute('aria-label', isScore ? 'Playback speed percentage' : 'Tempo');
+}
+$('tempo').oninput = e => currentScore ? setScoreSpeed(+e.target.value) : setBpm(+e.target.value);
 let ph = null; // bar the playhead is on
 function paintPh() {
   document.querySelectorAll('#tab .m.ph').forEach(el => el.classList.remove('ph'));
@@ -56,8 +77,8 @@ $('play').addEventListener('click', () => {
   $('play').classList.add('on');
   $('play').textContent = '■';
 });
-$('bpm-down').onclick = () => setBpm(met.bpm - 1);
-$('bpm-up').onclick = () => setBpm(met.bpm + 1);
+$('bpm-down').onclick = () => currentScore ? setScoreSpeed(scoreSpeed - 1) : setBpm(met.bpm - 1);
+$('bpm-up').onclick = () => currentScore ? setScoreSpeed(scoreSpeed + 1) : setBpm(met.bpm + 1);
 $('sig').onchange = e => { met.beats = +e.target.value; renderBeats(); };
 $('countin').onchange = e => { met.countIn = e.target.checked; };
 $('click').onchange = e => { player.click = e.target.checked; };
@@ -331,9 +352,12 @@ function loadNew(text) {
   stopPlay();
   currentId = null;
   currentScore = null;
+  player.speedRatio = 1;
+  setTempoMode(false);
   $('score-click').hidden = true;
   $('sig').disabled = false;
   met.beats = +$('sig').value;
+  setBpm(met.bpm);
   renderBeats();
   resetState(null);
   render(text);
@@ -343,9 +367,10 @@ function loadScore(score) {
   currentId = null;
   currentScore = score;
   $('score-click').hidden = false;
+  setTempoMode(true);
   $('sig').disabled = true;
   met.beats = score.measures[0].signature[0];
-  setBpm(score.tempos.find(t => t.measure === 0 && t.position === 0)?.bpm || 90);
+  setScoreSpeed(scoreSpeed);
   renderBeats();
   resetState(null);
   render(score.title);
@@ -355,10 +380,12 @@ function openTab(tab) {
   currentId = tab.id;
   localStorage.setItem('tt.last', tab.id);
   currentScore = tab.score || null;
+  setTempoMode(!!currentScore);
   $('score-click').hidden = !currentScore;
   $('sig').disabled = !!currentScore;
   met.beats = currentScore ? currentScore.measures[0].signature[0] : +$('sig').value;
-  if (currentScore) setBpm(currentScore.tempos.find(t => t.measure === 0 && t.position === 0)?.bpm || 90);
+  if (currentScore) setScoreSpeed(scoreSpeed);
+  else { player.speedRatio = 1; setBpm(met.bpm); }
   renderBeats();
   resetState(tab);
   render(tab.text);

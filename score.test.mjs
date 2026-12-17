@@ -40,6 +40,9 @@ assert.deepEqual(notes.map(({ pos, end, midi }) => ({ pos, end, midi })), [
 ]);
 assert.equal(secondsBetween(plan.tempos, 4, 7), 2.5);
 assert.equal(secondsBetween(plan.tempos, 4, 7, 2), 1.25);
+assert.equal(secondsBetween(plan.tempos, 4, 7, 0.01), 250);
+assert.equal(secondsBetween(plan.tempos, 4, 7, 0.5), 5);
+assert.equal(secondsBetween(plan.tempos, 4, 7, 1), 2.5);
 assert.equal(scoreEvents(score, 1, 1).events.find(e => e.kind === 'beat').bar, 1);
 assert.throws(() => importSongsterr(meta, { ...track, isDrums: true }, revision), /Drum/);
 assert.throws(() => importSongsterr(meta, track, { ...revision, partId: 9 }), /different/);
@@ -150,4 +153,27 @@ for (const [tone, steps] of [[50, 1], [100, 2]]) {
   assert.ok(!pitches.some(p => !p.ramp && Math.abs(p.t - 2.08) < 1e-8));
   player.stop();
 }
+
+started.length = 0;
+ctx.currentTime = 0;
+met.countIn = false;
+player.speedRatio = 0.5;
+player.start(score, 1, 1, true);
+ctx.currentTime = 5.01;
+player.schedule();
+assert.ok(started.filter(t => Math.abs(t - 5.08) < 1e-8).length >= 2);
+player.stop();
+
+started.length = 0;
+pitches.length = 0;
+ctx.currentTime = 0;
+met.countIn = true;
+player.start(score, 1, 1, true);
+ctx.currentTime = 3.1;
+player.schedule();
+assert.ok(pitches.some(p => Math.abs(p.f - 440 * 2 ** ((61 - 69) / 12)) < 1e-8 && Math.abs(p.t - 3.08) < 1e-8));
+ctx.currentTime = 8.01;
+player.schedule();
+assert.ok(pitches.some(p => Math.abs(p.f - 440 * 2 ** ((61 - 69) / 12)) < 1e-8 && Math.abs(p.t - 8.08) < 1e-8));
+player.stop();
 console.log('score ok');

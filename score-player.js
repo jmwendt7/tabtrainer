@@ -68,13 +68,13 @@ export class ScorePlayer {
     this.queue = [];
     this.click = true;
     this.recordDestination = null;
+    this.speedRatio = 1;
   }
 
   start(score, first, last, loop) {
     this.met.unlock();
     this.plan = scoreEvents(score, first, last);
     this.loop = loop;
-    this.baseBpm = score.tempos.find(t => t.measure === 0 && t.position === 0)?.bpm || 90;
     this.index = 0;
     this.running = true;
     this.generation = (this.generation || 0) + 1;
@@ -120,7 +120,7 @@ export class ScorePlayer {
   schedule() {
     const ctx = this.met.ctx;
     while (!this.done && this.next < ctx.currentTime + 0.15) {
-      const scale = this.met.bpm / this.baseBpm;
+      const scale = this.speedRatio;
       if (this.count) {
         const beat = this.countTotal - this.count--;
         this.tone(this.next, 0.05, beat === 0 ? 1500 : 1000, 0.06);
@@ -158,12 +158,13 @@ export class ScorePlayer {
       } else if (event.kind === 'beat') {
         if (this.click) this.tone(this.next, 0.05, event.beat === 0 ? 1500 : 1000, 0.06);
         this.queue.push({ ...event, time: this.next });
-      } else if (!this.loop) {
-        this.queue.push({ kind: 'end', time: this.next });
-        this.done = true;
-        continue;
       }
       if (event.kind === 'end') {
+        if (!this.loop) {
+          this.queue.push({ kind: 'end', time: this.next });
+          this.done = true;
+          continue;
+        }
         this.index = 0;
       } else {
         const next = this.plan.events[++this.index];

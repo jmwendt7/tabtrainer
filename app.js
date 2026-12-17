@@ -1,6 +1,7 @@
 import { Metronome } from './metronome.js';
 import { parseTab, layoutRows } from './parser.js';
 import { importSongsterr, scoreCards } from './score.js';
+import { scoreStaffRows } from './score-layout.js';
 import { ScorePlayer } from './score-player.js';
 import * as store from './store.js';
 
@@ -9,8 +10,6 @@ const met = new Metronome();
 const player = new ScorePlayer(met);
 let currentText = '';
 let currentScore = null;
-let scoreView = localStorage.getItem('tt.scoreView') || 'text';
-if (!['grid', 'beats', 'text'].includes(scoreView)) scoreView = 'text';
 let scoreSpeed = Math.max(1, Math.min(100, Math.round(Number(localStorage.getItem('tt.speedPercent')) || 100)));
 let currentId = null;
 // Per-tab practice state, persisted with the tab: selected bars, named sections, loop flag.
@@ -63,14 +62,15 @@ function paintPh() {
     cursor = active[0];
   }
   const measure = cursor?.closest('.m') || els[0];
-  if (measure && measure !== visibleMeasure) {
-    visibleMeasure = measure;
-    measure.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+  const system = measure?.closest('.staff-system') || measure;
+  if (system && system !== visibleMeasure) {
+    visibleMeasure = system;
+    system.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
   }
-  const scroller = cursor?.closest('.score-scroll, .tabrow');
+  const scroller = cursor?.closest('.staff-system, .tabrow');
   if (scroller) {
     const bounds = scroller.getBoundingClientRect(), pos = cursor.getBoundingClientRect();
-    if (pos.left < bounds.left + 35) scroller.scrollLeft += pos.left - bounds.left - 35;
+    if (pos.left < bounds.left) scroller.scrollLeft += pos.left - bounds.left;
     else if (pos.right > bounds.right - 10) scroller.scrollLeft += pos.right - bounds.right + 10;
   }
 }
@@ -152,99 +152,54 @@ function charsPerRow() {
 function scoreHeader(score) {
   return `<header class="score-header"><h1>${esc(score.title)}</h1>
     <p>Tap two bars to select a section</p>
-    <div class="view-picker" role="group" aria-label="Score view">
-      ${[['grid', 'String grid'], ['beats', 'Beat cards'], ['text', 'Text tab']].map(([value, label]) =>
-        `<button type="button" data-view="${value}" aria-pressed="${scoreView === value}">${label}</button>`).join('')}
-    </div>
     <details class="score-help"><summary>Notation guide</summary>
       <p>Rhythm is a fraction of a whole note; R means rest. h/p = hammer-on/pull-off, / or \\ = slide, b = bend in whole steps (0.5 is a half step), ~ = tie.</p>
     </details></header>`;
 }
 
-function rhythmLabel(rhythm) {
-  return rhythm ? `${rhythm.rest ? 'R ' : ''}${esc(rhythm.value)}` : '';
-}
-
-function noteMarkup(notes) {
-  return notes.map(note => `<span class="score-note"><span class="score-fret">${note.fret}</span>${note.technique ? `<span class="score-tech">${esc(note.technique)}</span>` : ''}</span>`).join('<span class="note-separator">/</span>');
-}
-
 function renderScore(score) {
-  const cards = scoreCards(score);
-  const body = cards.map(card => {
-    const rhythmRows = Array.from({ length: card.voices }, (_, voice) =>
-      `<div class="score-lane rhythm-lane"><span class="lane-name">${card.voices > 1 ? `R${voice + 1}` : 'R'}</span>${card.columns.map((col, column) =>
-        `<span class="score-cell rhythm-cell" data-column="${column}">${rhythmLabel(col.rhythms[voice])}</span>`).join('')}</div>`).join('');
-    const strings = card.strings.map((name, string) =>
-      `<div class="score-lane string-lane"><span class="lane-name">${esc(name)}</span>${card.columns.map((col, column) =>
-        `<span class="score-cell string-cell" data-column="${column}">${noteMarkup(col.notes[string])}</span>`).join('')}</div>`).join('');
-    const beats = card.columns.map((col, column) => {
-      const rhythms = col.rhythms.map((r, i) => r ? `${card.voices > 1 ? `V${i + 1} ` : ''}${rhythmLabel(r)}` : '').filter(Boolean);
-      const notes = col.notes.map((notes, i) => notes.length
-        ? `<div class="beat-note"><span class="beat-string">${esc(card.strings[i])}</span>${noteMarkup(notes)}</div>` : '').join('');
-      return `<div class="beat-card" data-column="${column}"><span class="beat-rhythm">${rhythms.join(' · ') || '—'}</span><div class="beat-notes">${notes || '<span class="beat-rest">Rest</span>'}</div></div>`;
-    }).join('');
-    const content = !card.columns.length
-      ? '<div class="empty-bar">Full-bar rest</div>'
-      : scoreView === 'grid'
-      ? `<div class="score-scroll"><div class="score-grid" style="--cols:${Math.max(1, card.columns.length)}">${rhythmRows}${strings}</div></div>`
-      : `<div class="score-scroll"><div class="beat-list">${beats}</div></div>`;
-    return `<section class="score-measure m" data-i="${card.index}" tabindex="0" role="button" aria-label="Select bar ${card.index + 1}">
-      <div class="measure-heading"><span>Bar ${card.index + 1}</span><span class="measure-hint"></span></div>${content}</section>`;
-  }).join('');
-  return scoreHeader(score) + `<div class="score-measures">${body}</div>`;
-}
-
-function textScore(score) {
   const cards = scoreCards(score);
   const voices = Math.max(1, ...cards.map(card => card.voices));
   const names = [...Array.from({ length: voices }, (_, i) => `R${i + 1}`), ...(cards[0]?.strings || [])];
-  const positions = [];
-  const measures = cards.map(card => {
-    const lines = names.map(() => '');
-    const anchors = [];
-    for (const [index, column] of card.columns.entries()) {
-      anchors.push({ column: index, offset: lines[0].length });
-      const labels = [
-        ...Array.from({ length: voices }, (_, i) => column.rhythms[i] ? `${column.rhythms[i].rest ? 'r' : ''}${column.rhythms[i].value}` : ''),
-        ...column.notes.map(notes => notes.map(note => `${note.fret}${note.technique}`).join('/'))
-      ];
-      const width = Math.max(2, ...labels.map(s => s.length + 1));
-      labels.forEach((label, i) => { lines[i] += label.padEnd(width, '-'); });
-    }
-    positions.push(anchors);
-    return lines.map(line => line || '--');
-  });
-  return { blocks: [{ type: 'tab', names, measures, positions }] };
+  const nameWidth = Math.max(...names.map(name => name.length));
+  const { rows } = scoreStaffRows(cards, Math.max(1, charsPerRow() - nameWidth - 2));
+  const body = rows.map(row => {
+    const labels = names.map((name, i) => `<span class="${i < voices ? 'staff-rhythm' : 'staff-string-name'}">${esc(name)}</span>`).join('');
+    const measures = row.measures.map(measure => {
+      const columns = measure.columns.map(column => {
+        const rhythms = column.rhythms.map(label => `<span class="staff-rhythm">${esc(label)}</span>`).join('');
+        const strings = (cards[0]?.strings || []).map((_, i) =>
+          `<span class="staff-string">${column.notes[i] ? `<span class="staff-note">${esc(column.notes[i])}</span>` : ''}</span>`).join('');
+        return `<span class="staff-column"${column.index === null ? '' : ` data-column="${column.index}"`} style="width:${column.width}ch">${rhythms}${strings}</span>`;
+      }).join('');
+      return `<span class="staff-measure m" data-i="${measure.index}" tabindex="0" role="button" aria-label="Select bar ${measure.index + 1}${measure.continued ? ', continued' : ''}"><span class="staff-number">${measure.index + 1}${measure.continued ? ' ·' : ''}</span>${columns}</span>`;
+    }).join('');
+    return `<div class="staff-system"><div class="staff-labels" style="width:${nameWidth + 1}ch"><span class="staff-number"></span>${labels}</div><div class="staff-measures">${measures}</div></div>`;
+  }).join('');
+  return scoreHeader(score) + `<div class="staff">${body}</div>`;
 }
 
 function render(text) {
   currentText = text;
   const el = $('tab');
-  if (currentScore && scoreView !== 'text') {
+  if (currentScore) {
     el.innerHTML = renderScore(currentScore);
-    el.querySelectorAll('.score-measure').forEach(measure => {
-      const scroller = measure.querySelector('.score-scroll');
-      if (scroller && scroller.scrollWidth > scroller.clientWidth + 1) {
-        measure.querySelector('.measure-hint').textContent = 'Swipe to see notes →';
-      }
-    });
     paintSel();
     paintPh();
     return;
   }
-  const parsed = currentScore ? textScore(currentScore) : parseTab(text);
+  const parsed = parseTab(text);
   if (!parsed) {
     el.innerHTML = `<p class="warn">Couldn't recognise a tab. Showing raw text.</p><pre class="raw">${esc(text)}</pre>`;
     return;
   }
   const rows = layoutRows(parsed, charsPerRow());
-  el.innerHTML = (currentScore ? scoreHeader(currentScore) : '') + rows.map(row => {
+  el.innerHTML = rows.map(row => {
     if (row.text !== undefined) return `<pre class="tabrow text">${esc(row.text)}</pre>`;
     const nameWidth = Math.max(...row.names.map(n => n.length));
     const names = row.names.map(n => esc(n.padEnd(nameWidth)) + '|').join('\n');
     const ms = row.measures.map(m =>
-      `<span class="m" data-i="${m.index}">${row.names.map((_, s) => esc((m.lines[s] || '').padEnd(m.width - 1, '-')) + '|').join('\n')}${(m.positions || []).map(p => `<span class="text-playhead" data-column="${p.column}" style="left:${p.offset}ch"></span>`).join('')}</span>`).join('');
+      `<span class="m" data-i="${m.index}">${row.names.map((_, s) => esc((m.lines[s] || '').padEnd(m.width - 1, '-')) + '|').join('\n')}</span>`).join('');
     return `<div class="tabrow"><span class="nm">${names}</span>${ms}</div>`;
   }).join('');
   paintSel();
@@ -317,13 +272,6 @@ function resetState(saved) {
   picking = false;
 }
 $('tab').addEventListener('click', e => {
-  const view = e.target.closest('[data-view]');
-  if (view) {
-    scoreView = view.dataset.view;
-    localStorage.setItem('tt.scoreView', scoreView);
-    render(currentText);
-    return;
-  }
   const m = e.target.closest('.m');
   if (!m) return;
   if (player.running) stopPlay();
@@ -340,7 +288,7 @@ $('tab').addEventListener('click', e => {
   paintSel();
 });
 $('tab').addEventListener('keydown', e => {
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.score-measure')) {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.staff-measure')) {
     e.preventDefault();
     e.target.click();
   }

@@ -3,6 +3,7 @@ import { parseTab, layoutRows, validateTab, extractSongQuery } from './parser.js
 import * as store from './store.js';
 import { parseYouTubeId, effectiveBpm, barTimeSeconds, timeToBarPosition, buildYouTubeSearchQuery, youtubeSearchUrl } from './sync.js';
 import { YouTubePlayer, YT_STATE, searchYouTubeVideos } from './youtube.js';
+import { getCaptionTracks, getCaptionCues, findCaptionMatches } from './captions.js';
 
 const $ = id => document.getElementById(id);
 const met = new Metronome();
@@ -53,6 +54,7 @@ let lastScrolledPh = null;
 let metBarStart = null;
 let syncRaf = null;
 let ytPlaying = false;
+let lyricPreview = false;
 
 function paintPh() {
   document.querySelectorAll('#tab .m.ph').forEach(el => el.classList.remove('ph'));
@@ -93,6 +95,10 @@ function startSyncLoop() {
       return;
     }
     if (!ytPlaying) return;
+    if (lyricPreview) {
+      syncRaf = requestAnimationFrame(tick);
+      return;
+    }
     const track = ytCfg[ytCfg.source];
     const pos = timeToBarPosition({
       timeSec: ytPlayer.getCurrentTime(),
@@ -151,6 +157,7 @@ const ytPlayer = new YouTubePlayer({
 });
 
 function stopPlay() {
+  lyricPreview = false;
   met.stop();
   ytPlayer.pause();
   ytPlaying = false;
@@ -182,11 +189,15 @@ $('play').addEventListener('click', () => {
     return;
   }
   if (ytPlaying) return stopPlay();
+  lyricPreview = false;
   if (st.sel) {
     const pos = timeToBarPosition({ timeSec: ytPlayer.getCurrentTime(), bpm: baseBpm, beats: met.beats, offset: track.offset || 0 });
     if (pos.beforeStart || pos.barIndex < st.sel.a || pos.barIndex > st.sel.b) {
       ytPlayer.seekTo(barTimeSeconds({ bpm: baseBpm, beats: met.beats, barIndex: st.sel.a, offset: track.offset || 0 }));
     }
+  } else if (validation?.totalMeasures > 0) {
+    const pos = timeToBarPosition({ timeSec: ytPlayer.getCurrentTime(), bpm: baseBpm, beats: met.beats, offset: track.offset || 0 });
+    if (pos.barIndex >= validation.totalMeasures) ytPlayer.seekTo(track.offset || 0);
   }
   ytPlayer.setPlaybackRate(speed);
   ytPlayer.play();
@@ -230,6 +241,7 @@ function syncSourceUi() {
 }
 
 $('source').onchange = e => {
+  clearLyrics();
   stopPlay();
   ytCfg.source = e.target.value;
   if (ytCfg.source !== 'met' && !ytCfg[ytCfg.source]?.id) {
@@ -342,6 +354,7 @@ $('yt-set-offset').onclick = () => {
 };
 $('yt-dlg').addEventListener('close', () => {
   if ($('yt-dlg').returnValue !== 'ok') return;
+  clearLyrics();
   const offRaw = $('yt-official-url').value.trim();
   const backRaw = $('yt-backing-url').value.trim();
   const offId = offRaw ? parseYouTubeId(offRaw) : '';
@@ -358,6 +371,115 @@ $('yt-dlg').addEventListener('close', () => {
   syncSourceUi();
   persist();
 });
+
+let lyricsSeq = 0;
+let lyricsAbort = null;
+let lyricsTracks = null;
+let lyricsSeed = '';
+
+function clearLyrics() {
+  lyricsSeq++;
+  lyricsAbort?.abort();
+  lyricsAbort = null;
+  lyricsTracks = null;
+  $('lyrics-track-field').hidden = true;
+  $('lyrics-results').replaceChildren();
+  $('lyrics-status').textContent = '';
+  $('lyrics-find').disabled = false;
+}
+
+function lyricError(err) {
+  const messages = {
+    absent: 'No captions are available for this video. You can still set the section and offset manually.',
+    timeout: 'The caption service timed out. Try again later or use the manual controls.',
+    malformed: 'The caption service returned unreadable captions. Use the manual controls.',
+    unavailable: 'Caption services are unavailable. This does not mean the video has no captions. Use the manual controls.'
+  };
+  $('lyrics-status').textContent = messages[err.message] || messages.unavailable;
+}
+
+async function findLyrics(loadTracks) {
+  const phrase = $('lyrics-query').value.trim();
+  const source = ytCfg.source;
+  const videoId = ytCfg[source]?.id;
+  if (!videoId || source === 'met') {
+    $('lyrics-status').textContent = 'Select and save a YouTube source first.';
+    return;
+  }
+  if (!phrase || !/[\p{L}\p{N}]/u.test(phrase)) {
+    $('lyrics-status').textContent = 'Enter a lyric phrase.';
+    return;
+  }
+  lyricsAbort?.abort();
+  const controller = new AbortController();
+  lyricsAbort = controller;
+  const seq = ++lyricsSeq;
+  const valid = () => seq === lyricsSeq && $('lyrics-dlg').open && ytCfg.source === source && ytCfg[source]?.id === videoId && $('lyrics-query').value.trim() === phrase;
+  $('lyrics-results').replaceChildren();
+  $('lyrics-status').textContent = 'Searching captions…';
+  $('lyrics-find').disabled = true;
+  try {
+    if (loadTracks || !lyricsTracks) {
+      const tracks = await getCaptionTracks(videoId, { signal: controller.signal });
+      if (!valid()) return;
+      lyricsTracks = tracks;
+      const select = $('lyrics-track');
+      select.replaceChildren();
+      lyricsTracks.tracks.forEach((track, i) => select.add(new Option(track.label, String(i))));
+      const english = lyricsTracks.tracks.findIndex(t => /^en(?:-|$)/i.test(t.languageCode));
+      select.value = String(english < 0 ? 0 : english);
+      $('lyrics-track-field').hidden = false;
+    }
+    const cues = await getCaptionCues(videoId, lyricsTracks.origin, lyricsTracks.tracks[+$('lyrics-track').value], { signal: controller.signal });
+    if (!valid()) return;
+    const matches = findCaptionMatches(cues, phrase);
+    $('lyrics-status').textContent = matches.length
+      ? `${matches.length} caption match${matches.length === 1 ? '' : 'es'}. Timestamps are approximate.`
+      : 'No matching phrase in these captions. Try another language or phrase, or use the manual controls.';
+    matches.forEach(match => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'yt-res-btn';
+      button.textContent = `Preview ${formatDuration(Math.floor(match.start)) || '0:00'}`;
+      button.onclick = () => {
+        if (!valid()) return;
+        $('lyrics-dlg').close();
+        met.stop();
+        lyricPreview = true;
+        ph = null;
+        paintPh();
+        renderBeats();
+        ytPlayer.seekTo(match.start);
+        ytPlayer.play();
+        showBanner('Caption preview playing. Stop, then press Play to return to section playback.', false);
+      };
+      $('lyrics-results').appendChild(button);
+    });
+  } catch (err) {
+    if (valid()) lyricError(err);
+  } finally {
+    if (valid()) $('lyrics-find').disabled = false;
+  }
+}
+
+$('lyrics-btn').onclick = () => {
+  clearLyrics();
+  const search = $('yt-query').value.trim();
+  if (!$('lyrics-query').value.trim() || $('lyrics-query').value === lyricsSeed) {
+    $('lyrics-query').value = search;
+    lyricsSeed = search;
+  }
+  $('lyrics-dlg').showModal();
+  if (ytCfg.source === 'met' || !ytCfg[ytCfg.source]?.id) $('lyrics-status').textContent = 'Select and save a YouTube source first.';
+};
+$('lyrics-close').onclick = () => $('lyrics-dlg').close();
+$('lyrics-dlg').addEventListener('close', clearLyrics);
+$('lyrics-query').oninput = clearLyrics;
+$('lyrics-query').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); findLyrics(true); }
+});
+$('lyrics-find').onclick = () => findLyrics(true);
+$('lyrics-track').onchange = () => findLyrics(false);
 
 // ---- Tab rendering ----
 function esc(s) { return s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
@@ -555,6 +677,7 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--barh', $(
 
 // ---- Library ----
 function loadNew(text) {
+  clearLyrics();
   stopPlay();
   currentId = null;
   currentName = '';
@@ -565,6 +688,7 @@ function loadNew(text) {
   render(text, { isNew: true });
 }
 function openTab(tab) {
+  clearLyrics();
   stopPlay();
   currentId = tab.id;
   currentName = tab.name || '';

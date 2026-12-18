@@ -62,6 +62,7 @@
       <option value="backing">Backing</option>
     </select>
     <button id="yt-btn" type="button">YT</button>
+    <button id="lyrics-btn" type="button">Lyrics</button>
     <button id="val-badge" type="button" hidden></button>
   </div>
   <div class="row r3">
@@ -123,6 +124,23 @@
       <button id="yt-ok" value="ok">Save</button>
     </div>
   </form>
+</dialog>
+<dialog id="lyrics-dlg">
+  <h3>Find lyrics in captions</h3>
+  <p class="lyrics-help">Search the selected YouTube source. Captions and timestamps can be inaccurate. Listen to check the match.</p>
+  <label class="yt-field">
+    <span>Lyric phrase</span>
+    <input id="lyrics-query" type="search" placeholder="Enter a lyric phrase">
+  </label>
+  <div class="row"><button id="lyrics-find" type="button">Find captions</button></div>
+  <label id="lyrics-track-field" class="yt-field" hidden>
+    <span>Caption language</span>
+    <select id="lyrics-track"></select>
+  </label>
+  <p id="lyrics-status" role="status" aria-live="polite"></p>
+  <div id="lyrics-results" class="yt-results"></div>
+  <p class="lyrics-help">Preview does not change your section or offsets. Stop preview, then press Play to return to section playback.</p>
+  <div class="row"><button id="lyrics-close" type="button">Close</button></div>
 </dialog>
 <script type="module" src="app.js"></script>
 </body>

@@ -67,6 +67,7 @@ dialog .row button:last-child { margin-left: auto; }
 #tempo { flex: 1; min-width: 0; height: 32px; }
 #speed, #source { font-size: 15px; padding: 0 8px; }
 #yt-btn { font-size: 15px; padding: 0 10px; }
+#lyrics-btn { font-size: 15px; padding: 0 10px; }
 #val-badge { margin-left: auto; font-size: 13px; min-height: 36px; padding: 0 10px; white-space: nowrap; }
 #val-badge.warn { border-color: #c83; color: #fc6; }
 #val-badge[hidden], #yt-wrap[hidden] { display: none; }
@@ -87,6 +88,10 @@ dialog .row button:last-child { margin-left: auto; }
 .yt-search-link { color: #6af; font-size: 12px; text-decoration: none; }
 .yt-search-link[hidden] { display: none; }
 .yt-field input { min-height: 40px; font-size: 15px; padding: 0 10px; border-radius: 8px; border: 1px solid #444; background: #111; color: #eee; }
+.yt-field[hidden] { display: none; }
+#lyrics-dlg h3 { margin: 0 0 10px; font-size: 16px; }
+#lyrics-status, .lyrics-help { font-size: 13px; color: #ccc; }
+#lyrics-results { max-height: 200px; margin: 0; }
 .yt-results { display: flex; flex-direction: column; gap: 4px; margin: -4px 0 10px; max-height: 150px; overflow-y: auto; }
 .yt-results:empty { display: none; }
 .yt-res-btn { width: 100%; min-height: 0; padding: 6px 8px; text-align: left; font-size: 13px; border-radius: 8px; background: #222; border: 1px solid #38383a; color: #eee; display: flex; flex-direction: column; gap: 2px; }
